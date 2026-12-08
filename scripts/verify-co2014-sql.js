@@ -34,8 +34,20 @@ async function main() {
   try {
     const [[guard]] = await db.query('SELECT COUNT(*) AS n FROM NGUOI_DUNG');
     if (guard.n < 1) throw new Error('The CO2014 test copy has no imported data.');
-    for (const file of ['29_part2_4_functions.sql', '31_part2_2_2_triggers_derived.sql']) {
-      const sql = fs.readFileSync(path.join(source, file), 'utf8');
+    const part2Files = [
+      '28_part2_1_sp_bai_tap.sql',
+      '29_part2_4_functions.sql',
+      '30_part2_2_1_triggers_business.sql',
+      '31_part2_2_2_triggers_derived.sql',
+      '32_part2_3_sp_queries.sql',
+    ];
+    for (const file of part2Files) {
+      const fullPath = path.join(source, file);
+      if (!fs.existsSync(fullPath)) {
+        console.log(`Skipped missing ${file}`);
+        continue;
+      }
+      const sql = fs.readFileSync(fullPath, 'utf8');
       const parts = statements(sql);
       for (let i = 0; i < parts.length; i++) {
         try { await db.query(parts[i]); }

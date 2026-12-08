@@ -6,7 +6,15 @@
   let liveSession = null;
   let liveSchemaKind = 'demo';
   let mountVersion = 0;
-  const liveData = { departments: [], classes: [], gpa: null, gradeReport: null, classGradebook: null };
+  const liveData = {
+    departments: [],
+    classes: [],
+    gpa: null,
+    gradeReport: null,
+    classGradebook: null,
+    assignmentsData: null,
+    assignmentDetail: null,
+  };
 
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -267,6 +275,21 @@
       getStudentGradeDetail: (subject, term, name, mssv = '') =>
         window.LMS_API.request('/grades/detail?' + new URLSearchParams(mssv ? { subject, term, name, mssv } : { subject, term, name })),
     }),
+    AssignmentDAL: Object.freeze({
+      listByClass: (subject, term, name, filters = {}) => {
+        const qs = new URLSearchParams({ subject, term, name });
+        if (filters.type) qs.set('type', filters.type);
+        if (filters.keyword) qs.set('keyword', filters.keyword);
+        if (filters.sort) qs.set('sort', filters.sort);
+        return window.LMS_API.request('/assignments?' + qs);
+      },
+      getDetail: (subject, term, name, codeVal) =>
+        window.LMS_API.request('/assignments/' + encodeURIComponent(codeVal) + '?' + new URLSearchParams({ subject, term, name })),
+      create: (payload) => window.LMS_API.request('/assignments', { method: 'POST', body: payload }),
+      update: (codeVal, payload) => window.LMS_API.request('/assignments/' + encodeURIComponent(codeVal), { method: 'PUT', body: payload }),
+      delete: (subject, term, name, codeVal) =>
+        window.LMS_API.request('/assignments/' + encodeURIComponent(codeVal) + '?' + new URLSearchParams({ subject, term, name }), { method: 'DELETE' }),
+    }),
   });
 
   /* ---------- 3. Helpers & Truy vấn quan hệ theo EERD v3 ---------- */
@@ -434,8 +457,8 @@
   };
   const badge = (t, k = 'bg-secondary') => `<span class="badge ${k}">${esc(t)}</span>`;
   const sbadge = (s) => {
-    const ok = ['Active', 'Đang mở', 'Đã nộp', 'Đã làm', 'Đã chấm điểm'];
-    const warn = ['Inactive', 'Chưa nộp', 'Chưa làm', 'Chưa chấm điểm', 'Đã đóng'];
+    const ok = ['Active', 'Đang mở', 'Đang học', 'Đã nộp', 'Đã làm', 'Đã chấm điểm'];
+    const warn = ['Inactive', 'Chưa nộp', 'Chưa làm', 'Chưa chấm điểm', 'Đã đóng', 'Đã kết thúc'];
     return badge(s, ok.includes(s) ? 'bg-success' : warn.includes(s) ? 'bg-warning text-dark' : s === 'Nộp trễ' ? 'bg-danger' : 'bg-secondary');
   };
 
@@ -2217,17 +2240,19 @@
   function renderLiveClasses() {
     const isLect = CTX.role === 'lecturer';
     const heads = isLect
-      ? ['Môn học', 'Học kỳ', 'Lớp', 'Sĩ số', 'Trạng thái', 'Bảng điểm']
+      ? ['Môn học', 'Học kỳ', 'Lớp', 'Sĩ số', 'Trạng thái', 'Thao tác']
       : ['Môn học', 'Học kỳ', 'Lớp', 'Trạng thái', 'Điểm TB', 'Bảng điểm'];
     return head(isLect ? 'Các lớp đang dạy' : 'Các lớp của tôi') +
       card(table(heads, liveData.classes.map(c => {
         const cc = classKey(c.subject, c.term, c.name);
-        const link = btn('Xem bảng điểm', 'sm', withClass(isLect ? 'gradebook.html' : 'grades.html', cc));
+        const link = isLect
+          ? btn('Bài tập & Quiz', 'sm', withClass('assignments.html', cc)) + ' ' + btn('Xem bảng điểm', 'sm', withClass('gradebook.html', cc))
+          : btn('Xem bảng điểm', 'sm', withClass('grades.html', cc));
         return isLect
           ? [`${code(c.subject)} ${esc(c.subjectName || '')}`, esc(c.term), code(c.name), c.classCount ?? 0, sbadge(c.status), link]
           : [`${code(c.subject)} ${esc(c.subjectName || '')}`, esc(c.term), code(c.name), sbadge(c.status), fmt(c.average), link];
       }), { empty: 'Chưa được phân vào lớp nào.' })) +
-      '<p class="muted">Danh sách đọc từ MySQL thử nghiệm. Chọn "Xem bảng điểm" để xem kết quả học tập chi tiết (TV4).</p>';
+      '<p class="muted">Danh sách đọc từ MySQL thử nghiệm. Chọn "Bài tập & Quiz" (TV1) hoặc "Xem bảng điểm" (TV4).</p>';
   }
   function renderLiveStudentGrades() {
     const c = cur();
@@ -2340,10 +2365,137 @@
       card(table(['Mã', 'Tên bài tập', 'Loại', 'Trọng số', 'Trạng thái', 'Thời gian', 'Điểm'], rows, { empty: 'Chưa có bài tập nào.' }))
     );
   }
+  function fmtDtInput(v) {
+    if (!v) return '';
+    return String(v).trim().replace(' ', 'T').slice(0, 16);
+  }
+  function renderLiveLecturerAssignments() {
+    const c = cur();
+    const data = liveData.assignmentsData || { items: [], totalWeight: 0, demoOnly: false };
+    const items = data.items || [];
+    const totalW = Number(data.totalWeight ?? 0);
+    const remainW = Math.max(0, Math.round((100 - totalW) * 100) / 100);
+    const fType = qp('type', 'ALL').toUpperCase();
+    const fKeyword = qp('keyword', '');
+    const fSort = qp('sort', 'HAN_NOP').toUpperCase();
+
+    return (
+      courseHead() +
+      tabs('assignments') +
+      head(
+        'Bài tập & Quiz',
+        `Tổng trọng số hiện tại của lớp: <strong>${totalW}% / 100%</strong> (còn tối đa <strong>${remainW}%</strong>)` +
+          (c.status === 'Đã kết thúc' ? ' · <span class="text-danger fw-medium">Lớp đã kết thúc (SP 2.1 sẽ chặn thêm/sửa/xóa)</span>' : ''),
+        btn('+ Tạo bài tập / quiz', 'primary', withClass('assignment-form.html', c.code))
+      ) +
+      (data.demoOnly
+        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng BAI_TAP/QUIZ và SP 2.1. Chạy với bản sao CO2014 để sử dụng đầy đủ CRUD Bài tập (TV1).</p>'
+        : '') +
+      '<div id="assignments-error" class="alert alert-danger hidden" role="alert"></div>' +
+      card(
+        `<form id="form-assignments-filter" class="filter-bar mb-3" data-class="${esc(c.code)}">
+          <input name="keyword" value="${esc(fKeyword)}" placeholder="Tìm theo tên bài tập...">
+          <select name="type">
+            <option value="ALL"${fType === 'ALL' ? ' selected' : ''}>Tất cả loại bài</option>
+            <option value="QUIZ"${fType === 'QUIZ' ? ' selected' : ''}>Quiz (QUIZ)</option>
+            <option value="BAI_NOP_FILE"${fType === 'BAI_NOP_FILE' ? ' selected' : ''}>Bài nộp file (BAI_NOP_FILE)</option>
+          </select>
+          <select name="sort">
+            <option value="HAN_NOP"${fSort === 'HAN_NOP' ? ' selected' : ''}>Sắp xếp: Hạn nộp tăng dần</option>
+            <option value="THOI_GIAN_DANG"${fSort === 'THOI_GIAN_DANG' ? ' selected' : ''}>Sắp xếp: Thời gian đăng mới nhất</option>
+            <option value="TRONG_SO"${fSort === 'TRONG_SO' ? ' selected' : ''}>Sắp xếp: Trọng số giảm dần</option>
+            <option value="TEN_BAI_TAP"${fSort === 'TEN_BAI_TAP' ? ' selected' : ''}>Sắp xếp: Tên bài tập (A–Z)</option>
+          </select>
+          <button class="btn btn-secondary btn-sm" type="submit">Lọc</button>
+          ${fKeyword || fType !== 'ALL' || fSort !== 'HAN_NOP' ? `<a class="btn btn-link btn-sm" href="${withClass('assignments.html', c.code)}">Đặt lại</a>` : ''}
+        </form>` +
+        table(
+          ['Mã', 'Tên bài tập', 'Loại', 'Trọng số (%)', 'Thời gian đăng', 'Hạn nộp', 'Tệp đính kèm / Cấu hình Quiz', 'Thao tác'],
+          items.map((it) => {
+            const isQuiz = it.loaiBaiTap === 'QUIZ';
+            const quizMeta = isQuiz
+              ? `${it.thoiLuong > 0 ? it.thoiLuong + ' phút' : 'Không giới hạn'}, ${it.soLanLamToiDa} lần, ${String(it.cachTinhDiem || '').toLowerCase()}`
+              : '';
+            const attMeta = it.tepDinhKem && it.tepDinhKem.length ? `Tệp: ${it.tepDinhKem.map(esc).join(', ')}` : '';
+            const gradedBadge = it.daChamDiem ? '<div><span class="badge bg-info text-dark mt-1">Đã có điểm chấm</span></div>' : '';
+            return [
+              code(it.maBaiTap),
+              `<strong>${esc(it.tenBaiTap)}</strong>${gradedBadge}`,
+              esc(it.loaiLabel || (isQuiz ? 'Quiz' : 'Bài nộp file')),
+              `${it.trongSo}%`,
+              esc(it.thoiGianDang || '—'),
+              esc(it.hanNop || '—'),
+              [quizMeta ? esc(quizMeta) : '', attMeta].filter(Boolean).join('<br>') || '—',
+              btn('Sửa', 'sm', withClass('assignment-form.html?mode=edit&i=' + encodeURIComponent(it.maBaiTap), c.code)) +
+                ' ' +
+                `<button class="btn btn-link btn-sm px-1 text-danger" type="button" data-delete-item="${esc(it.maBaiTap)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-class="${esc(c.code)}">Xóa</button>`,
+            ];
+          }),
+          { empty: 'Lớp chưa có bài tập hoặc quiz nào khớp điều kiện.' }
+        ) +
+        '<p class="muted mt-2 mb-0">Dữ liệu bài tập đồng bộ trực tiếp với MySQL qua Stored Procedures (TV1: <code>sp_ThemBaiTap</code>, <code>sp_CapNhatBaiTap</code>, <code>sp_XoaBaiTap</code>; TV2: <code>sp_TimKiemBaiTapTheoLop</code>).</p>'
+      )
+    );
+  }
+  function renderLiveLecturerAssignmentForm() {
+    const c = cur();
+    const edit = qp('mode') === 'edit';
+    const it = edit ? liveData.assignmentDetail : null;
+    if (edit && !it) {
+      return (
+        head('Không tìm thấy bài tập', '', '', [['Bài tập & Quiz', withClass('assignments.html', c.code)]]) +
+        card('<p class="text-danger mb-2">Không tìm thấy bài tập cần chỉnh sửa trong lớp học phần này.</p>' + btn('Quay lại danh sách', 'primary', withClass('assignments.html', c.code)))
+      );
+    }
+    const isQuiz = !!it && it.loaiBaiTap === 'QUIZ';
+    const data = liveData.assignmentsData || { totalWeight: 0, demoOnly: false };
+    const totalW = Number(it?.tongTrongSoLop ?? data.totalWeight ?? 0);
+    const otherW = edit ? Math.max(0, Math.round((totalW - Number(it.trongSo || 0)) * 100) / 100) : totalW;
+    const maxAllowedW = Math.max(0, Math.round((100 - otherW) * 100) / 100);
+    const defaultPosted = nowStr().replace(' ', 'T');
+    return (
+      head(
+        it ? `Chỉnh sửa bài tập ${it.maBaiTap}` : 'Tạo bài tập / quiz mới',
+        `Lớp ${code(classLabel(c))} · ${sbadge(c.status)} · Tổng trọng số hiện có: <strong>${totalW}%</strong> (bài này tối đa <strong>${maxAllowedW}%</strong>)`,
+        '',
+        [['Bài tập & Quiz', withClass('assignments.html', c.code)]]
+      ) +
+      (data.demoOnly
+        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng BAI_TAP và SP 2.1. Chạy với bản sao CO2014 để lưu vào MySQL.</p>'
+        : '') +
+      card(
+        `<div id="assignment-form-error" class="alert alert-danger hidden" role="alert"></div>
+        <form id="form-assignment" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-edit-code="${it ? esc(it.maBaiTap) : ''}" data-edit-kind="${it ? esc(it.loaiBaiTap) : ''}">
+          <div class="form-grid">
+            ${field('Loại bài tập', `<select name="kind" data-switch${it ? ' disabled' : ''}><option value="file"${isQuiz ? '' : ' selected'}>Bài nộp file (BAI_NOP_FILE)</option><option value="quiz"${isQuiz ? ' selected' : ''}>Quiz (QUIZ)</option></select>`, it ? 'Không được đổi loại (QUIZ ↔ BAI_NOP_FILE) sau khi đã tạo' : 'Chọn phân lớp rời nhau QUIZ hoặc BAI_NOP_FILE')}
+            ${field('Mã bài tập (tự sinh)', `<input value="${it ? esc(it.maBaiTap) : ''}" placeholder="${esc(`${c.subject}_${c.term}_${c.name}_BTnn`)}" disabled>`, 'sp_ThemBaiTap tự sinh theo quy tắc &lt;MaMon&gt;_&lt;HocKy&gt;_&lt;TenLop&gt;_BT&lt;nn&gt;')}
+            <div class="full">${field('Tên bài tập (TenBaiTap)', `<input name="name" required maxlength="255" placeholder="VD: Lab 3 - Tối ưu truy vấn SQL" value="${it ? esc(it.tenBaiTap) : ''}">`)}</div>
+            <div class="full">${field('Mô tả / Đề bài (MoTa)', `<textarea name="desc" rows="4" placeholder="Nhập yêu cầu bài tập hoặc hướng dẫn làm quiz...">${it ? esc(it.moTa || '') : ''}</textarea>`)}</div>
+            ${field('Trọng số % (TrongSo)', `<input type="number" name="weight" min="0.01" max="100" step="any" required value="${it ? esc(it.trongSo) : Math.min(20, maxAllowedW || 20)}">`, `Tổng trọng số các bài khác: ${otherW}% · Còn lại tối đa: ${maxAllowedW}% (Trigger chặn vượt 100%)`)}
+            ${field('Thời gian đăng (ThoiGianDang)', `<input type="datetime-local" name="posted" required value="${it ? fmtDtInput(it.thoiGianDang) : defaultPosted}">`)}
+            ${field('Hạn nộp (HanNop)', `<input type="datetime-local" name="deadline" required value="${it ? fmtDtInput(it.hanNop) : ''}">`, 'Phải diễn ra sau thời gian đăng')}
+            <div class="full">${field('Tệp đính kèm (TEP_BAI_TAP)', multiTextRows('att-list', 'attachment[]', it ? it.tepDinhKem : [], 'VD: CO2013_261_Lab3_Spec.pdf', false), 'Thuộc tính đa trị: có thể đính kèm nhiều tệp hướng dẫn/biểu mẫu')}</div>
+            <div class="full">${field('Chọn thêm tệp từ máy (tùy chọn)', '<input type="file" name="file" multiple>', 'Tên tệp đã chọn sẽ được thêm vào danh sách TEP_BAI_TAP')}</div>
+          </div>
+          <div data-for="file" class="${isQuiz ? 'hidden' : ''}"><p class="muted">Sinh viên nộp nhiều nội dung/tệp bài nộp (NOI_DUNG_BAI_NOP). Trạng thái nộp: Chưa nộp, Đã nộp hoặc Nộp trễ.</p></div>
+          <div data-for="quiz" class="${isQuiz ? '' : 'hidden'}">
+            <div class="form-grid">
+              ${field('Thời lượng (phút)', `<input type="number" name="duration" min="0" step="1" placeholder="0 hoặc để trống = không giới hạn" value="${isQuiz && it.thoiLuong != null ? esc(it.thoiLuong) : 0}">`, 'ThoiLuong của bảng QUIZ (>= 0; 0 = không giới hạn thời gian)')}
+              ${field('Số lần làm tối đa', `<input type="number" name="maxAttempts" min="1" step="1" required value="${isQuiz && it.soLanLamToiDa != null ? esc(it.soLanLamToiDa) : 1}">`, 'SoLanLamToiDa của bảng QUIZ (>= 1)')}
+              ${field('Cách tính điểm', `<select name="scoring"><option value="Lần cao nhất"${isQuiz && it.cachTinhDiem === 'Lần cao nhất' ? ' selected' : ''}>Lần cao nhất</option><option value="Trung bình"${isQuiz && it.cachTinhDiem === 'Trung bình' ? ' selected' : ''}>Trung bình</option></select>`, 'CachTinhDiem của bảng QUIZ')}
+            </div>
+          </div>
+          <div class="form-actions"><a class="btn" href="${withClass('assignments.html', c.code)}">Hủy</a><button class="btn primary" type="submit">${it ? 'Lưu thay đổi' : 'Tạo bài'}</button></div>
+        </form>`
+      )
+    );
+  }
   PAGES['student/profile'].render = renderLiveProfile;
   PAGES['student/courses'].render = renderLiveClasses;
   PAGES['student/grades'].render = renderLiveStudentGrades;
   PAGES['lecturer/courses'].render = renderLiveClasses;
+  PAGES['lecturer/assignments'].render = renderLiveLecturerAssignments;
+  PAGES['lecturer/assignment-form'].render = renderLiveLecturerAssignmentForm;
   PAGES['lecturer/gradebook'].render = renderLiveLecturerGradebook;
   PAGES['lecturer/grade-detail'].render = renderLiveLecturerGradeDetail;
   PAGES['admin/dashboard'].render = () => head('Quản trị TV6') + card(
@@ -2392,13 +2544,15 @@
       liveData.gpa = null;
       liveData.gradeReport = null;
       liveData.classGradebook = null;
+      liveData.assignmentsData = null;
+      liveData.assignmentDetail = null;
       const key = document.body.dataset.page || 'index';
       const pageKey = CTX.role ? `${CTX.role}/${key}` : key;
       const allowed = new Set([
         'index', 'login', 'sitemap',
         'admin/dashboard', 'admin/users', 'admin/user-create', 'admin/user-edit', 'admin/subjects', 'admin/subject-create',
         'student/profile', 'student/courses', 'student/grades',
-        'lecturer/courses', 'lecturer/gradebook', 'lecturer/grade-detail',
+        'lecturer/courses', 'lecturer/assignments', 'lecturer/assignment-form', 'lecturer/gradebook', 'lecturer/grade-detail',
       ]);
       if (CTX.role && liveSession && CTX.role === liveSession.role) {
         if (['admin/users', 'admin/user-create', 'admin/user-edit', 'admin/subjects', 'admin/subject-create'].includes(pageKey)) {
@@ -2412,9 +2566,45 @@
           liveSession = { ...me, role: me.roleKey, user: me };
           try { liveData.gpa = await apiRequest('/grades/gpa'); } catch (_) { liveData.gpa = null; }
         }
-        if (['student/courses', 'lecturer/courses', 'student/grades', 'lecturer/gradebook', 'lecturer/grade-detail'].includes(pageKey)) {
+        if (['student/courses', 'lecturer/courses', 'student/grades', 'lecturer/assignments', 'lecturer/assignment-form', 'lecturer/gradebook', 'lecturer/grade-detail'].includes(pageKey)) {
           liveData.classes = await apiRequest('/my-classes');
           hydrateClassesFromApi(liveData.classes);
+        }
+        if (['lecturer/assignments', 'lecturer/assignment-form'].includes(pageKey)) {
+          const requested = qp('c', '');
+          const targetCls = requested ? DB.classes.find((x) => x.code === requested) : DB.classes[0];
+          if (targetCls) {
+            const baseQs = { subject: targetCls.subject, term: targetCls.term, name: targetCls.name };
+            if (pageKey === 'lecturer/assignments') {
+              const listQs = {
+                ...baseQs,
+                ...(qp('type') ? { type: qp('type') } : {}),
+                ...(qp('keyword') ? { keyword: qp('keyword') } : {}),
+                ...(qp('sort') ? { sort: qp('sort') } : {}),
+              };
+              liveData.assignmentsData = await apiRequest('/assignments?' + new URLSearchParams(listQs));
+              if (liveData.assignmentsData?.classInfo) {
+                targetCls.teacherName = liveData.assignmentsData.classInfo.teacherName || '';
+                targetCls.classCount = liveData.assignmentsData.classInfo.classCount ?? targetCls.classCount;
+              }
+            } else {
+              liveData.assignmentsData = await apiRequest('/assignments?' + new URLSearchParams(baseQs));
+              if (liveData.assignmentsData?.classInfo) {
+                targetCls.teacherName = liveData.assignmentsData.classInfo.teacherName || '';
+                targetCls.classCount = liveData.assignmentsData.classInfo.classCount ?? targetCls.classCount;
+              }
+              if (qp('mode') === 'edit' && qp('i')) {
+                try {
+                  liveData.assignmentDetail = await apiRequest(
+                    '/assignments/' + encodeURIComponent(qp('i')) + '?' + new URLSearchParams(baseQs)
+                  );
+                } catch (err) {
+                  if (err?.status === 404) liveData.assignmentDetail = null;
+                  else throw err;
+                }
+              }
+            }
+          }
         }
         if (['student/grades', 'lecturer/gradebook', 'lecturer/grade-detail'].includes(pageKey)) {
           const requested = qp('c', '');
@@ -2477,6 +2667,8 @@
     el.dataset.busy = '1';
     const states = buttons.map(button => button.disabled);
     buttons.forEach(button => { button.disabled = true; });
+    const errBox = $('#login-error') || $('#assignment-form-error') || $('#assignments-error');
+    if (errBox) { errBox.textContent = ''; errBox.classList?.add?.('hidden'); }
     try { await action(); }
     catch (error) {
       if (error.status === 401 && !el.hasAttribute('data-login')) {
@@ -2484,9 +2676,15 @@
         location.href = CTX.root + 'login.html';
         return;
       }
-      const box = $('#login-error');
-      if (box) { box.textContent = error.message; box.classList.remove('hidden'); }
-      else toast(error.message);
+      const loginBox = $('#login-error');
+      const box = loginBox || $('#assignment-form-error') || $('#assignments-error');
+      if (box) {
+        box.textContent = error.message;
+        box.classList?.remove?.('hidden');
+        if (!loginBox) toast(error.message);
+      } else {
+        toast(error.message);
+      }
     } finally {
       delete el.dataset.busy;
       buttons.forEach((button, i) => { button.disabled = states[i]; });
@@ -2532,11 +2730,60 @@
         await apiRequest('/me', { method: 'PATCH', body: { ho: val('ho'), ten: val('ten'), password: f.elements.password.value, phones: phones() } });
         setFlash('Đã cập nhật hồ sơ cá nhân.'); await mount(); return;
       }
+      if (f.id === 'form-assignments-filter') {
+        const qs = new URLSearchParams({ c: f.dataset.class });
+        if (val('type') && val('type') !== 'ALL') qs.set('type', val('type'));
+        if (val('keyword')) qs.set('keyword', val('keyword'));
+        if (val('sort') && val('sort') !== 'HAN_NOP') qs.set('sort', val('sort'));
+        location.href = 'assignments.html?' + qs.toString();
+        return;
+      }
+      if (f.id === 'form-assignment') {
+        const editCode = f.dataset.editCode || '';
+        const loaiBaiTap = editCode
+          ? (f.dataset.editKind || (val('kind') === 'quiz' ? 'QUIZ' : 'BAI_NOP_FILE'))
+          : (val('kind') === 'quiz' ? 'QUIZ' : 'BAI_NOP_FILE');
+        const attachments = $$('input[name="attachment[]"]', f).map((x) => x.value.trim()).filter(Boolean);
+        const fileInput = f.elements.namedItem('file');
+        if (fileInput && fileInput.files && fileInput.files.length) {
+          Array.from(fileInput.files).forEach((fl) => {
+            if (fl.name && !attachments.includes(fl.name)) attachments.push(fl.name);
+          });
+        }
+        const body = {
+          subject: f.dataset.subject,
+          term: f.dataset.term,
+          name: f.dataset.name,
+          loaiBaiTap,
+          tenBaiTap: val('name'),
+          moTa: f.elements.namedItem('desc')?.value ?? '',
+          trongSo: val('weight') === '' ? null : Number(val('weight')),
+          thoiGianDang: val('posted'),
+          hanNop: val('deadline'),
+          tepDinhKem: attachments,
+        };
+        if (loaiBaiTap === 'QUIZ') {
+          const rawDur = val('duration');
+          body.thoiLuong = rawDur === '' ? 0 : Number(rawDur);
+          body.soLanLamToiDa = val('maxAttempts') === '' ? null : Number(val('maxAttempts'));
+          body.cachTinhDiem = val('scoring');
+        }
+        if (editCode) {
+          await apiRequest('/assignments/' + encodeURIComponent(editCode), { method: 'PUT', body });
+          setFlash('Đã cập nhật bài tập ' + editCode + ' trong MySQL.');
+        } else {
+          const created = await apiRequest('/assignments', { method: 'POST', body });
+          const createdCode = created?.assignment?.maBaiTap || '';
+          setFlash('Đã tạo bài tập ' + createdCode + ' trong MySQL.');
+        }
+        location.href = withClass('assignments.html', f.dataset.class);
+        return;
+      }
       throw new Error('Chức năng này chưa được nối API trong phần TV6.');
     });
   }, true);
   document.addEventListener('click', e => {
-    const el = e.target.closest('[data-api-retry], [data-logout], [data-delete-user], [data-toggle-user], [data-delete-subject], [data-reset-demo], [data-demo-login], [data-demo-fill]');
+    const el = e.target.closest('[data-api-retry], [data-logout], [data-delete-user], [data-toggle-user], [data-delete-subject], [data-delete-item], [data-reset-demo], [data-demo-login], [data-demo-fill]');
     if (!el) return;
     e.preventDefault(); e.stopImmediatePropagation();
     if (el.disabled) return;
@@ -2555,6 +2802,12 @@
       } else if (el.dataset.deleteSubject) {
         if (!confirm('Xóa môn học ' + el.dataset.deleteSubject + '?')) return;
         await apiRequest('/subjects/' + encodeURIComponent(el.dataset.deleteSubject), { method: 'DELETE' });
+      } else if (el.dataset.deleteItem) {
+        const codeVal = el.dataset.deleteItem;
+        if (!confirm('Xóa bài tập/quiz ' + codeVal + '?\n(Hệ thống chỉ cho xóa khi lớp đang học và chưa có sinh viên được chấm điểm.)')) return;
+        const qs = new URLSearchParams({ subject: el.dataset.subject, term: el.dataset.term, name: el.dataset.name });
+        await apiRequest('/assignments/' + encodeURIComponent(codeVal) + '?' + qs.toString(), { method: 'DELETE' });
+        setFlash('Đã xóa bài tập ' + codeVal + ' khỏi MySQL.'); await mount(); return;
       } else throw new Error('Thao tác mock không được phép trong chế độ MySQL.');
       setFlash('Đã cập nhật dữ liệu MySQL.'); await mount();
     });

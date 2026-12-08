@@ -9,6 +9,7 @@ const { createUserDAL } = require('./dal/user.dal');
 const { createSubjectDAL } = require('./dal/subject.dal');
 const { createClassDAL } = require('./dal/class.dal');
 const { createGradebookDAL } = require('./dal/gradebook.dal');
+const { createAssignmentDAL } = require('./dal/assignment.dal');
 const { withTransaction } = require('./db');
 const { buildApiRouter } = require('./routes/api.routes');
 const { AppError, errorHandler } = require('./errors');
@@ -28,6 +29,7 @@ function createApp({ pool, config, rootDir = path.resolve(__dirname, '..') } = {
   const subjectDAL = createSubjectDAL(pool, dalConfig, withTransaction);
   const classDAL = createClassDAL(pool, dalConfig);
   const gradebookDAL = createGradebookDAL(pool, dalConfig);
+  const assignmentDAL = createAssignmentDAL(pool, dalConfig, withTransaction);
 
   // Resolve the current account from MySQL for every authenticated request, so a
   // disabled/deleted account loses access even while its old cookie still exists.
@@ -51,7 +53,7 @@ function createApp({ pool, config, rootDir = path.resolve(__dirname, '..') } = {
       res.status(503).json({ data: { status: 'degraded', database: 'unavailable', demo: true } });
     }
   });
-  app.use('/api', buildApiRouter(express, { authDAL, userDAL, subjectDAL, classDAL, gradebookDAL, schemaKind: config.schemaKind || 'demo' }));
+  app.use('/api', buildApiRouter(express, { authDAL, userDAL, subjectDAL, classDAL, gradebookDAL, assignmentDAL, schemaKind: config.schemaKind || 'demo' }));
 
   app.use('/assets', express.static(path.join(rootDir, 'assets'), {
     dotfiles: 'deny', fallthrough: true, index: false, immutable: false,
