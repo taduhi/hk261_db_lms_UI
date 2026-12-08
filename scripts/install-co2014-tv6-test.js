@@ -22,12 +22,11 @@ async function main() {
     if (identity.db !== name || guard.n < 1) throw new Error('Not an imported CO2014 test copy.');
 
     const views = {
-      TV6_CO2014_ADMINS: 'SELECT MaCanBo,TenTaiKhoan_1 AS TenTaiKhoan FROM QUAN_TRI_VIEN',
+      TV6_CO2014_ADMINS: 'SELECT MaCanBo,TenTaiKhoan_1 AS TenTaiKhoan,MaCanBo_QuanLy AS MaCapTren FROM QUAN_TRI_VIEN',
       TV6_CO2014_LECTURERS: 'SELECT MaGiangVien,TenTaiKhoan_2 AS TenTaiKhoan FROM GIANG_VIEN',
       TV6_CO2014_STUDENTS: 'SELECT MSSV,TenTaiKhoan_3 AS TenTaiKhoan FROM SINH_VIEN',
       TV6_CO2014_PHONES: 'SELECT TenTaiKhoan_4 AS TenTaiKhoan,SoDienThoai FROM SO_DIEN_THOAI',
       TV6_CO2014_SUBJECT_ADMINS: 'SELECT MaCanBo_1 AS MaCanBo,MaMon_1 AS MaMon FROM QUAN_LY_MON',
-      TV6_CO2014_ADMIN_EDGES: 'SELECT MaCanBo_QuanLy AS MaCapTren,MaCanBo_BiQuanLy AS MaCapDuoi FROM QUAN_LY_QTV',
       TV6_CO2014_LECTURER_ADMINS: 'SELECT MaCanBo_2 AS MaCanBo,MaGiangVien_1 AS MaGiangVien FROM QUAN_LY_GIANG_VIEN',
       TV6_CO2014_STUDENT_ADMINS: 'SELECT MaCanBo_3 AS MaCanBo,MSSV_1 AS MSSV FROM QUAN_LY_SINH_VIEN',
       TV6_CO2014_CLASSES: 'SELECT MaMon_3 AS MaMon,HocKy,TenLop,MaGiangVien_2 AS MaGiangVien,TrangThai,SiSo FROM LOP_HOC',
@@ -42,30 +41,34 @@ async function main() {
     await db.query(`INSERT INTO TV6_DEMO_METADATA (DemoKey,SchemaVersion,WarningText)
       VALUES ('TV6_CO2014_TEST_COPY','1','Isolated copy of CO2014 SQL 01-27 with TV6 test adapter')
       ON DUPLICATE KEY UPDATE SchemaVersion=VALUES(SchemaVersion)`);
-    await db.query(`CREATE TABLE IF NOT EXISTS TV6_QTV_EDGE_MIRROR (
-      MaCapTren VARCHAR(20) NOT NULL, MaCapDuoi VARCHAR(20) NOT NULL,
-      PRIMARY KEY (MaCapTren,MaCapDuoi)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    await db.query(`CREATE TABLE IF NOT EXISTS TV6_QTV_HIERARCHY_MIRROR (
+      MaCanBo VARCHAR(20) NOT NULL PRIMARY KEY, MaCapTren VARCHAR(20) NULL,
+      KEY ix_tv6_qtv_mirror_parent (MaCapTren)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
     await db.query(`CREATE TABLE IF NOT EXISTS TV6_SUBJECT_ADMIN_MIRROR (
       MaCanBo VARCHAR(20) NOT NULL, MaMon VARCHAR(20) NOT NULL,
       PRIMARY KEY (MaCanBo,MaMon), KEY ix_tv6_subject_admin_mirror_subject (MaMon)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
-    await db.query('ALTER TABLE TV6_QTV_EDGE_MIRROR CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
+    await db.query('ALTER TABLE TV6_QTV_HIERARCHY_MIRROR CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
     await db.query('ALTER TABLE TV6_SUBJECT_ADMIN_MIRROR CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
-    await db.query(`INSERT IGNORE INTO TV6_QTV_EDGE_MIRROR
-      SELECT MaCanBo_QuanLy,MaCanBo_BiQuanLy FROM QUAN_LY_QTV`);
+    await db.query(`INSERT IGNORE INTO TV6_QTV_HIERARCHY_MIRROR
+      SELECT MaCanBo,MaCanBo_QuanLy FROM QUAN_TRI_VIEN`);
     await db.query(`INSERT IGNORE INTO TV6_SUBJECT_ADMIN_MIRROR
       SELECT MaCanBo_1,MaMon_1 FROM QUAN_LY_MON`);
-    for (const [base, mirror, first, second] of [
-      ['QUAN_LY_QTV', 'TV6_QTV_EDGE_MIRROR', 'MaCanBo_QuanLy', 'MaCanBo_BiQuanLy'],
-      ['QUAN_LY_MON', 'TV6_SUBJECT_ADMIN_MIRROR', 'MaCanBo_1', 'MaMon_1'],
-    ]) {
+    {
       const [[row]] = await db.query(`SELECT
-        (SELECT COUNT(*) FROM ${base}) AS original,
-        (SELECT COUNT(*) FROM ${mirror}) AS mirrored,
-        (SELECT COUNT(*) FROM ${base} b LEFT JOIN ${mirror} m ON b.${first}=m.${mirror==='TV6_QTV_EDGE_MIRROR'?'MaCapTren':'MaCanBo'}
-          AND b.${second}=m.${mirror==='TV6_QTV_EDGE_MIRROR'?'MaCapDuoi':'MaMon'}
-          WHERE m.${mirror==='TV6_QTV_EDGE_MIRROR'?'MaCapTren':'MaCanBo'} IS NULL) AS missing`);
-      if (row.original !== row.mirrored || row.missing !== 0) throw new Error(`${mirror} differs from ${base}`);
+        (SELECT COUNT(*) FROM QUAN_TRI_VIEN) AS original,
+        (SELECT COUNT(*) FROM TV6_QTV_HIERARCHY_MIRROR) AS mirrored,
+        (SELECT COUNT(*) FROM QUAN_TRI_VIEN b LEFT JOIN TV6_QTV_HIERARCHY_MIRROR m ON b.MaCanBo=m.MaCanBo
+          AND b.MaCanBo_QuanLy<=>m.MaCapTren WHERE m.MaCanBo IS NULL) AS missing`);
+      if (row.original !== row.mirrored || row.missing !== 0) throw new Error('TV6_QTV_HIERARCHY_MIRROR differs from QUAN_TRI_VIEN');
+    }
+    {
+      const [[row]] = await db.query(`SELECT
+        (SELECT COUNT(*) FROM QUAN_LY_MON) AS original,
+        (SELECT COUNT(*) FROM TV6_SUBJECT_ADMIN_MIRROR) AS mirrored,
+        (SELECT COUNT(*) FROM QUAN_LY_MON b LEFT JOIN TV6_SUBJECT_ADMIN_MIRROR m ON b.MaCanBo_1=m.MaCanBo
+          AND b.MaMon_1=m.MaMon WHERE m.MaCanBo IS NULL) AS missing`);
+      if (row.original !== row.mirrored || row.missing !== 0) throw new Error('TV6_SUBJECT_ADMIN_MIRROR differs from QUAN_LY_MON');
     }
     const [[subjectFk]] = await db.query(`SELECT CONSTRAINT_NAME AS name,DELETE_RULE AS deletion
       FROM information_schema.REFERENTIAL_CONSTRAINTS
@@ -85,8 +88,7 @@ async function main() {
       let definition = match[0].slice(0, -2);
       definition = definition.replaceAll('utf8mb4_0900_ai_ci', 'utf8mb4_unicode_ci');
       if (match[1].startsWith('trg_quan_ly_qtv_')) {
-        definition = definition.replace(/\b(NEW|OLD)\.MaCapTren\b/g, '$1.MaCanBo_QuanLy')
-          .replace(/\b(NEW|OLD)\.MaCapDuoi\b/g, '$1.MaCanBo_BiQuanLy');
+        definition = definition.replace(/\b(NEW|OLD)\.MaCapTren\b/g, '$1.MaCanBo_QuanLy');
       }
       if (match[1].startsWith('trg_quan_ly_mon_')) {
         definition = definition.replace(/\b(NEW|OLD)\.MaCanBo\b/g, '$1.MaCanBo_1')

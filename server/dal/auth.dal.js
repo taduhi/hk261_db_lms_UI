@@ -16,7 +16,7 @@ function createAuthDAL(db, config = {}) {
       SELECT u.TenTaiKhoan account, u.Email email, u.Ho ho, u.Ten ten,
              u.MatKhau passwordHash, u.TrangThai status,
              a.MaCanBo adminCode, g.MaGiangVien lecturerCode, s.MSSV studentCode,
-             (SELECT q.MaCapTren FROM ${tables.adminManagers} q WHERE q.MaCapDuoi = a.MaCanBo LIMIT 1) managerAdminCode
+             a.MaCapTren managerAdminCode
       FROM ${tables.users} u
       LEFT JOIN ${tables.admins} a ON a.TenTaiKhoan = u.TenTaiKhoan
       LEFT JOIN ${tables.lecturers} g ON g.TenTaiKhoan = u.TenTaiKhoan

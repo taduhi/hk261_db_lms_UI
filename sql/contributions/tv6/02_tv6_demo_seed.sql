@@ -16,11 +16,11 @@ VALUES
   ('demo.student', 'student@example.test', 'Demo', 'Student', 'scrypt:7476362d64656d6f2d66697865642d73616c74:af38302b41aae7635c23a5aff7c27e00faf0003b721449453393eb2f402ca3a30026d06df4d0671408b410ead32b2fa0aec01095733d969baa75da83b0419780', 'Active'),
   ('demo.inactive', 'inactive@example.test', 'Demo', 'Inactive', 'scrypt:7476362d64656d6f2d66697865642d73616c74:af38302b41aae7635c23a5aff7c27e00faf0003b721449453393eb2f402ca3a30026d06df4d0671408b410ead32b2fa0aec01095733d969baa75da83b0419780', 'Inactive');
 
-INSERT INTO QUAN_TRI_VIEN (MaCanBo, TenTaiKhoan) VALUES
-  ('00001', 'demo.admin01'),
-  ('00002', 'demo.admin02'),
-  ('00003', 'demo.admin03'),
-  ('00004', 'demo.admin04');
+INSERT INTO QUAN_TRI_VIEN (MaCanBo, TenTaiKhoan, MaCapTren) VALUES
+  ('00001', 'demo.admin01', NULL),
+  ('00002', 'demo.admin02', NULL),
+  ('00003', 'demo.admin03', NULL),
+  ('00004', 'demo.admin04', NULL);
 
 INSERT INTO GIANG_VIEN (MaGiangVien, TenTaiKhoan)
 VALUES ('180001', 'demo.teacher');

@@ -28,7 +28,7 @@ Email addresses use the reserved `.test` domain. The seed password hash is a det
 
 ## Safeguards represented by the fixture
 
-`trg_quan_ly_qtv_no_cycle_bi` and `_bu` reject self-management and cycles on both insert and update. A singleton InnoDB mutex row serializes graph changes. Transactional mirror tables permit locking current reads without MySQL error 1442 from reading the trigger's own table with `FOR UPDATE`. The checks therefore see committed rows even when the caller already has an older REPEATABLE READ snapshot.
+`trg_quan_ly_qtv_no_cycle_bi` and `_bu` run on `QUAN_TRI_VIEN` (1:N hierarchy via `MaCapTren`) to reject self-management and cycles on both insert and update. A singleton InnoDB mutex row serializes hierarchy changes. Transactional mirror tables permit locking current reads without MySQL error 1442 from reading the trigger's own table with `FOR UPDATE`. The checks therefore see committed rows even when the caller already has an older REPEATABLE READ snapshot.
 
 `trg_quan_ly_mon_last_admin_bd` and `_bu` prevent deleting or moving the last QTV relationship while the subject exists. `MON_HOC` owns `QUAN_LY_MON` through an `ON DELETE CASCADE` foreign key. Deleting a subject parent removes its manager links safely because MySQL cascaded foreign-key actions do not invoke child triggers. The manager-to-QTV foreign key is `RESTRICT`, so deleting a QTV still referenced by subjects is rejected. The DAL should delete the subject parent directly and must not manually delete its final manager link first.
 

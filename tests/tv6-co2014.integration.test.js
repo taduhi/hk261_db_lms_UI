@@ -78,16 +78,16 @@ describe('TV6 against isolated CO2014 SQL copy', { skip: !enabled }, () => {
       createdUser = true;
       assert.equal(user.body.data.user.roleKey, 'student');
 
-      await assert.rejects(pool.execute('INSERT INTO QUAN_LY_QTV (MaCanBo_QuanLy,MaCanBo_BiQuanLy) VALUES (?,?)', ['00006', '00001']),
+      await assert.rejects(pool.execute('UPDATE QUAN_TRI_VIEN SET MaCanBo_QuanLy=? WHERE MaCanBo=?', ['00006', '00001']),
         (error) => error?.errno === 1644 && error?.sqlState === '45000');
       await assert.rejects(pool.execute('DELETE FROM QUAN_LY_MON WHERE MaCanBo_1=? AND MaMon_1=?', ['00004', 'PH1003']),
         (error) => error?.errno === 1644 && error?.sqlState === '45000');
       const [[mirror]] = await pool.query(`SELECT
-        (SELECT COUNT(*) FROM QUAN_LY_QTV) AS edges,
-        (SELECT COUNT(*) FROM TV6_QTV_EDGE_MIRROR) AS mirroredEdges,
+        (SELECT COUNT(*) FROM QUAN_TRI_VIEN) AS admins,
+        (SELECT COUNT(*) FROM TV6_QTV_HIERARCHY_MIRROR) AS mirroredAdmins,
         (SELECT COUNT(*) FROM QUAN_LY_MON) AS links,
         (SELECT COUNT(*) FROM TV6_SUBJECT_ADMIN_MIRROR) AS mirroredLinks`);
-      assert.equal(Number(mirror.edges), Number(mirror.mirroredEdges));
+      assert.equal(Number(mirror.admins), Number(mirror.mirroredAdmins));
       assert.equal(Number(mirror.links), Number(mirror.mirroredLinks));
     } finally {
       if (createdUser) await call(`/api/users/${account}`, 'DELETE');

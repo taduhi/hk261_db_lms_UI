@@ -21,27 +21,33 @@ async function main() {
     const [[marker]] = await connection.query("SELECT COUNT(*) AS n FROM TV6_DEMO_METADATA WHERE DemoKey='TV6_DEMO_SCHEMA' AND SchemaVersion='1'");
     if (identity.name !== 'lms_tv6_demo' || Number(marker.n) !== 1) throw new Error('TV6 demo marker missing.');
 
-    await connection.query(`CREATE TABLE IF NOT EXISTS TV6_QTV_EDGE_MIRROR (
-      MaCapTren VARCHAR(32) NOT NULL, MaCapDuoi VARCHAR(32) NOT NULL,
-      PRIMARY KEY (MaCapTren, MaCapDuoi)
+    await connection.query(`CREATE TABLE IF NOT EXISTS TV6_QTV_HIERARCHY_MIRROR (
+      MaCanBo VARCHAR(32) NOT NULL PRIMARY KEY, MaCapTren VARCHAR(32) NULL,
+      KEY ix_tv6_qtv_mirror_parent (MaCapTren)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`);
     await connection.query(`CREATE TABLE IF NOT EXISTS TV6_SUBJECT_ADMIN_MIRROR (
       MaCanBo VARCHAR(32) NOT NULL, MaMon VARCHAR(32) NOT NULL,
       PRIMARY KEY (MaCanBo, MaMon), KEY ix_tv6_subject_admin_mirror_subject (MaMon)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`);
-    await connection.query(`INSERT IGNORE INTO TV6_QTV_EDGE_MIRROR SELECT MaCapTren,MaCapDuoi FROM QUAN_LY_QTV`);
+    await connection.query(`INSERT IGNORE INTO TV6_QTV_HIERARCHY_MIRROR SELECT MaCanBo,MaCapTren FROM QUAN_TRI_VIEN`);
     await connection.query(`INSERT IGNORE INTO TV6_SUBJECT_ADMIN_MIRROR SELECT MaCanBo,MaMon FROM QUAN_LY_MON`);
-    for (const [base, mirror, left, right] of [
-      ['QUAN_LY_QTV', 'TV6_QTV_EDGE_MIRROR', 'MaCapTren', 'MaCapDuoi'],
-      ['QUAN_LY_MON', 'TV6_SUBJECT_ADMIN_MIRROR', 'MaCanBo', 'MaMon'],
-    ]) {
+    {
       const [[row]] = await connection.query(`SELECT
-        (SELECT COUNT(*) FROM ${base}) AS baseCount,
-        (SELECT COUNT(*) FROM ${mirror}) AS mirrorCount,
-        (SELECT COUNT(*) FROM ${base} b LEFT JOIN ${mirror} m
-          ON b.${left}=m.${left} AND b.${right}=m.${right}
-          WHERE m.${left} IS NULL) AS missingCount`);
-      if (row.baseCount !== row.mirrorCount || row.missingCount !== 0) throw new Error(`${mirror} does not match ${base}; inspect before installing.`);
+        (SELECT COUNT(*) FROM QUAN_TRI_VIEN) AS baseCount,
+        (SELECT COUNT(*) FROM TV6_QTV_HIERARCHY_MIRROR) AS mirrorCount,
+        (SELECT COUNT(*) FROM QUAN_TRI_VIEN b LEFT JOIN TV6_QTV_HIERARCHY_MIRROR m
+          ON b.MaCanBo=m.MaCanBo AND b.MaCapTren<=>m.MaCapTren
+          WHERE m.MaCanBo IS NULL) AS missingCount`);
+      if (row.baseCount !== row.mirrorCount || row.missingCount !== 0) throw new Error('TV6_QTV_HIERARCHY_MIRROR does not match QUAN_TRI_VIEN; inspect before installing.');
+    }
+    {
+      const [[row]] = await connection.query(`SELECT
+        (SELECT COUNT(*) FROM QUAN_LY_MON) AS baseCount,
+        (SELECT COUNT(*) FROM TV6_SUBJECT_ADMIN_MIRROR) AS mirrorCount,
+        (SELECT COUNT(*) FROM QUAN_LY_MON b LEFT JOIN TV6_SUBJECT_ADMIN_MIRROR m
+          ON b.MaCanBo=m.MaCanBo AND b.MaMon=m.MaMon
+          WHERE m.MaCanBo IS NULL) AS missingCount`);
+      if (row.baseCount !== row.mirrorCount || row.missingCount !== 0) throw new Error('TV6_SUBJECT_ADMIN_MIRROR does not match QUAN_LY_MON; inspect before installing.');
     }
 
     for (const [table, constraint] of [

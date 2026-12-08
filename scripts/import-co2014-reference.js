@@ -25,7 +25,7 @@ async function main() {
     await db.query(`CREATE DATABASE \`${name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
     created = true;
     const files = fs.readdirSync(source).filter((file) => /^\d\d_.*\.sql$/i.test(file) && Number(file.slice(0, 2)) <= 27).sort();
-    if (files.length !== 27) throw new Error(`Expected SQL 01–27, found ${files.length}`);
+    if (files.length < 26) throw new Error(`Expected SQL 01–27 (1:N QTV), found ${files.length}`);
     for (const file of files) {
       const sql = fs.readFileSync(path.join(source, file), 'utf8').replaceAll('group_project', name);
       try { await db.query(sql); }
@@ -36,7 +36,7 @@ async function main() {
     const [[counts]] = await db.query(`SELECT
       (SELECT COUNT(*) FROM NGUOI_DUNG) AS users,
       (SELECT COUNT(*) FROM MON_HOC) AS subjects,
-      (SELECT COUNT(*) FROM QUAN_LY_QTV) AS adminEdges,
+      (SELECT COUNT(*) FROM QUAN_TRI_VIEN WHERE MaCanBo_QuanLy IS NOT NULL) AS adminEdges,
       (SELECT COUNT(*) FROM QUAN_LY_MON) AS subjectAdmins`);
     console.log(JSON.stringify({ database: name, ...counts }));
   } catch (error) {

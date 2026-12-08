@@ -27,7 +27,7 @@ async function main() {
       await connection.query(fs.readFileSync(path.join(directory, file), 'utf8'));
     }
     const source = fs.readFileSync(path.join(directory, '30_tv6_demo_admin_triggers.sql'), 'utf8');
-    await connection.query('INSERT INTO TV6_QTV_EDGE_MIRROR SELECT MaCapTren,MaCapDuoi FROM QUAN_LY_QTV');
+    await connection.query('INSERT INTO TV6_QTV_HIERARCHY_MIRROR SELECT MaCanBo,MaCapTren FROM QUAN_TRI_VIEN');
     await connection.query('INSERT INTO TV6_SUBJECT_ADMIN_MIRROR SELECT MaCanBo,MaMon FROM QUAN_LY_MON');
     const definitions = [...source.matchAll(/CREATE TRIGGER\s+([a-zA-Z0-9_]+)[\s\S]*?END\$\$/g)];
     if (definitions.length !== 13) throw new Error('Fresh fixture has an unexpected trigger count.');
@@ -40,12 +40,12 @@ async function main() {
     if (seed.marker !== 1 || seed.users !== 7 || seed.inactiveRole !== 1 || seed.mirroredManagers !== 3) {
       throw new Error(`Unexpected fresh seed: ${JSON.stringify(seed)}`);
     }
-    await connection.query("INSERT INTO QUAN_LY_QTV VALUES ('00001','00002')");
+    await connection.query("UPDATE QUAN_TRI_VIEN SET MaCapTren='00001' WHERE MaCanBo='00002'");
     let rejected = false;
-    try { await connection.query("INSERT INTO QUAN_LY_QTV VALUES ('00002','00001')"); }
+    try { await connection.query("UPDATE QUAN_TRI_VIEN SET MaCapTren='00002' WHERE MaCanBo='00001'"); }
     catch (error) { rejected = error.errno === 1644 && error.sqlState === '45000'; }
     if (!rejected) throw new Error('Fresh trigger did not reject a cycle.');
-    const [[mirror]] = await connection.query('SELECT COUNT(*) AS n FROM TV6_QTV_EDGE_MIRROR');
+    const [[mirror]] = await connection.query('SELECT COUNT(*) AS n FROM TV6_QTV_HIERARCHY_MIRROR WHERE MaCapTren IS NOT NULL');
     if (mirror.n !== 1) throw new Error('Fresh mirror was not updated.');
     console.log('Fresh TV6 demo schema, seed, 13 triggers, cycle rejection and mirror: PASS');
   } finally {

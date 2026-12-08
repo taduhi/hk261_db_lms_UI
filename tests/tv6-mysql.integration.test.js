@@ -50,18 +50,25 @@ describe('TV6 MySQL demo fixture', { skip: !enabled }, () => {
   }
 
   async function assertMirrorsMatch() {
-    for (const [base, mirror, first, second] of [
-      ['QUAN_LY_QTV', 'TV6_QTV_EDGE_MIRROR', 'MaCapTren', 'MaCapDuoi'],
-      ['QUAN_LY_MON', 'TV6_SUBJECT_ADMIN_MIRROR', 'MaCanBo', 'MaMon'],
-    ]) {
+    {
       const [[counts]] = await pool.query(`SELECT
-        (SELECT COUNT(*) FROM ${base}) AS original,
-        (SELECT COUNT(*) FROM ${mirror}) AS copy,
-        (SELECT COUNT(*) FROM ${base} b LEFT JOIN ${mirror} m
-          ON b.${first}=m.${first} AND b.${second}=m.${second}
-          WHERE m.${first} IS NULL) AS missing`);
-      assert.equal(Number(counts.original), Number(counts.copy), `${mirror} count`);
-      assert.equal(Number(counts.missing), 0, `${mirror} rows`);
+        (SELECT COUNT(*) FROM QUAN_TRI_VIEN) AS original,
+        (SELECT COUNT(*) FROM TV6_QTV_HIERARCHY_MIRROR) AS copy,
+        (SELECT COUNT(*) FROM QUAN_TRI_VIEN b LEFT JOIN TV6_QTV_HIERARCHY_MIRROR m
+          ON b.MaCanBo=m.MaCanBo AND b.MaCapTren<=>m.MaCapTren
+          WHERE m.MaCanBo IS NULL) AS missing`);
+      assert.equal(Number(counts.original), Number(counts.copy), 'TV6_QTV_HIERARCHY_MIRROR count');
+      assert.equal(Number(counts.missing), 0, 'TV6_QTV_HIERARCHY_MIRROR rows');
+    }
+    {
+      const [[counts]] = await pool.query(`SELECT
+        (SELECT COUNT(*) FROM QUAN_LY_MON) AS original,
+        (SELECT COUNT(*) FROM TV6_SUBJECT_ADMIN_MIRROR) AS copy,
+        (SELECT COUNT(*) FROM QUAN_LY_MON b LEFT JOIN TV6_SUBJECT_ADMIN_MIRROR m
+          ON b.MaCanBo=m.MaCanBo AND b.MaMon=m.MaMon
+          WHERE m.MaCanBo IS NULL) AS missing`);
+      assert.equal(Number(counts.original), Number(counts.copy), 'TV6_SUBJECT_ADMIN_MIRROR count');
+      assert.equal(Number(counts.missing), 0, 'TV6_SUBJECT_ADMIN_MIRROR rows');
     }
   }
 
@@ -72,61 +79,58 @@ describe('TV6 MySQL demo fixture', { skip: !enabled }, () => {
     return code;
   }
 
-  test('QTV INSERT rejects self-links and multi-hop cycles', async () => {
+  test('QTV UPDATE rejects self-links and multi-hop cycles in 1:N hierarchy', async () => {
     await assert.rejects(
-      pool.execute('INSERT INTO QUAN_LY_QTV (MaCapTren, MaCapDuoi) VALUES (?, ?)', ['00001', '00001']),
+      pool.execute('UPDATE QUAN_TRI_VIEN SET MaCapTren = ? WHERE MaCanBo = ?', ['00001', '00001']),
       (error) => isSignal(error) && /tự quản lý/.test(error.sqlMessage),
     );
-    await pool.execute('INSERT INTO QUAN_LY_QTV (MaCapTren, MaCapDuoi) VALUES (?, ?)', ['00001', '00002']);
-    await pool.execute('INSERT INTO QUAN_LY_QTV (MaCapTren, MaCapDuoi) VALUES (?, ?)', ['00002', '00003']);
+    await pool.execute('UPDATE QUAN_TRI_VIEN SET MaCapTren = ? WHERE MaCanBo = ?', ['00001', '00002']);
+    await pool.execute('UPDATE QUAN_TRI_VIEN SET MaCapTren = ? WHERE MaCanBo = ?', ['00002', '00003']);
     await assert.rejects(
-      pool.execute('INSERT INTO QUAN_LY_QTV (MaCapTren, MaCapDuoi) VALUES (?, ?)', ['00003', '00001']),
+      pool.execute('UPDATE QUAN_TRI_VIEN SET MaCapTren = ? WHERE MaCanBo = ?', ['00003', '00001']),
       (error) => isSignal(error) && /chu trình/.test(error.sqlMessage),
     );
-    await pool.execute('DELETE FROM QUAN_LY_QTV WHERE MaCapTren IN (?, ?)', ['00001', '00002']);
+    await pool.execute('UPDATE QUAN_TRI_VIEN SET MaCapTren = NULL WHERE MaCanBo IN (?, ?)', ['00002', '00003']);
   });
 
-  test('QTV UPDATE rejects a cycle that only appears after replacing an edge', async () => {
-    await pool.execute('INSERT INTO QUAN_LY_QTV (MaCapTren, MaCapDuoi) VALUES (?, ?), (?, ?)',
-      ['00001', '00002', '00002', '00003']);
-    await pool.execute('INSERT INTO QUAN_LY_QTV (MaCapTren, MaCapDuoi) VALUES (?, ?)', ['00004', '00001']);
+  test('QTV UPDATE rejects a cycle when re-parenting a node', async () => {
+    await pool.execute('UPDATE QUAN_TRI_VIEN SET MaCapTren = ? WHERE MaCanBo = ?', ['00001', '00002']);
+    await pool.execute('UPDATE QUAN_TRI_VIEN SET MaCapTren = ? WHERE MaCanBo = ?', ['00002', '00003']);
+    await pool.execute('UPDATE QUAN_TRI_VIEN SET MaCapTren = ? WHERE MaCanBo = ?', ['00004', '00001']);
     await assert.rejects(
-      pool.execute('UPDATE QUAN_LY_QTV SET MaCapTren = ?, MaCapDuoi = ? WHERE MaCapTren = ? AND MaCapDuoi = ?',
-        ['00003', '00001', '00004', '00001']),
+      pool.execute('UPDATE QUAN_TRI_VIEN SET MaCapTren = ? WHERE MaCanBo = ?', ['00003', '00001']),
       (error) => isSignal(error) && /chu trình/.test(error.sqlMessage),
     );
-    await pool.execute('DELETE FROM QUAN_LY_QTV WHERE MaCapTren IN (?, ?, ?)', ['00001', '00002', '00004']);
+    await pool.execute('UPDATE QUAN_TRI_VIEN SET MaCapTren = NULL WHERE MaCanBo IN (?, ?, ?)', ['00001', '00002', '00003']);
   });
 
-  test('concurrent QTV edge inserts cannot both close a cycle', async () => {
+  test('concurrent QTV hierarchy updates cannot both close a cycle', async () => {
     const [first, second] = await Promise.allSettled([
-      pool.execute('INSERT INTO QUAN_LY_QTV (MaCapTren, MaCapDuoi) VALUES (?, ?)', ['00003', '00004']),
-      pool.execute('INSERT INTO QUAN_LY_QTV (MaCapTren, MaCapDuoi) VALUES (?, ?)', ['00004', '00003']),
+      pool.execute('UPDATE QUAN_TRI_VIEN SET MaCapTren = ? WHERE MaCanBo = ?', ['00003', '00004']),
+      pool.execute('UPDATE QUAN_TRI_VIEN SET MaCapTren = ? WHERE MaCanBo = ?', ['00004', '00003']),
     ]);
     assert.equal([first, second].filter((result) => result.status === 'fulfilled').length, 1);
     const rejected = [first, second].find((result) => result.status === 'rejected');
     assert.ok(isSignal(rejected.reason), `expected SQLSTATE 45000, got ${rejected.reason?.code}`);
-    await pool.execute('DELETE FROM QUAN_LY_QTV WHERE (MaCapTren = ? AND MaCapDuoi = ?) OR (MaCapTren = ? AND MaCapDuoi = ?)',
-      ['00003', '00004', '00004', '00003']);
+    await pool.execute('UPDATE QUAN_TRI_VIEN SET MaCapTren = NULL WHERE MaCanBo IN (?, ?)', ['00003', '00004']);
   });
 
   test('QTV cycle check remains current after a repeatable-read snapshot predates another commit', async () => {
     const snapshotConn = await pool.getConnection();
     try {
       await snapshotConn.beginTransaction();
-      await snapshotConn.query('SELECT MaCapTren, MaCapDuoi FROM QUAN_LY_QTV');
-      await pool.execute('INSERT INTO QUAN_LY_QTV (MaCapTren, MaCapDuoi) VALUES (?, ?)', ['00001', '00002']);
+      await snapshotConn.query('SELECT MaCanBo, MaCapTren FROM QUAN_TRI_VIEN');
+      await pool.execute('UPDATE QUAN_TRI_VIEN SET MaCapTren = ? WHERE MaCanBo = ?', ['00001', '00002']);
       let result;
       try {
-        await snapshotConn.execute('INSERT INTO QUAN_LY_QTV (MaCapTren, MaCapDuoi) VALUES (?, ?)', ['00002', '00001']);
-        result = 'inserted';
+        await snapshotConn.execute('UPDATE QUAN_TRI_VIEN SET MaCapTren = ? WHERE MaCanBo = ?', ['00002', '00001']);
+        result = 'updated';
       } catch (error) { result = error; }
-      assert.ok(isSignal(result), 'opposing edge must be rejected even when caller opened an older RR snapshot');
+      assert.ok(isSignal(result), 'opposing parent link must be rejected even when caller opened an older RR snapshot');
     } finally {
       await snapshotConn.rollback();
       snapshotConn.release();
-      await pool.execute('DELETE FROM QUAN_LY_QTV WHERE (MaCapTren = ? AND MaCapDuoi = ?) OR (MaCapTren = ? AND MaCapDuoi = ?)',
-        ['00001', '00002', '00002', '00001']);
+      await pool.execute('UPDATE QUAN_TRI_VIEN SET MaCapTren = NULL WHERE MaCanBo IN (?, ?)', ['00001', '00002']);
     }
   });
 
@@ -175,8 +179,8 @@ describe('TV6 MySQL demo fixture', { skip: !enabled }, () => {
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
-      await connection.execute('INSERT INTO QUAN_LY_QTV (MaCapTren, MaCapDuoi) VALUES (?, ?), (?, ?)',
-        ['00001', '00003', '00002', '00004']);
+      await connection.execute('UPDATE QUAN_TRI_VIEN SET MaCapTren = ? WHERE MaCanBo = ?', ['00001', '00003']);
+      await connection.execute('UPDATE QUAN_TRI_VIEN SET MaCapTren = ? WHERE MaCanBo = ?', ['00002', '00004']);
       await connection.execute('INSERT INTO QUAN_LY_MON (MaCanBo, MaMon) VALUES (?, ?), (?, ?)',
         ['00001', code, '00002', code]);
       const [[inside]] = await connection.query('SELECT COUNT(*) AS n FROM TV6_SUBJECT_ADMIN_MIRROR WHERE MaMon=?', [code]);

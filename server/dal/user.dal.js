@@ -22,7 +22,7 @@ function createUserDAL(pool, config = {}, transaction = withTransaction) {
     const [rows] = await executor.execute(`
       SELECT u.TenTaiKhoan account,u.Email email,u.Ho ho,u.Ten ten,u.TrangThai status,
         a.MaCanBo adminCode,g.MaGiangVien lecturerCode,s.MSSV studentCode,
-        (SELECT q.MaCapTren FROM ${tables.adminManagers} q WHERE q.MaCapDuoi=a.MaCanBo LIMIT 1) managerAdminCode
+        a.MaCapTren managerAdminCode
       FROM ${tables.users} u
       LEFT JOIN ${tables.admins} a ON a.TenTaiKhoan=u.TenTaiKhoan
       LEFT JOIN ${tables.lecturers} g ON g.TenTaiKhoan=u.TenTaiKhoan
@@ -76,10 +76,14 @@ function createUserDAL(pool, config = {}, transaction = withTransaction) {
   async function lockDemoMutex(conn) {
     await conn.execute('SELECT Id FROM TV6_TEST_MUTEX WHERE Id=1 FOR UPDATE');
   }
-  async function insertRole(conn, account, roleKey, code) {
+  async function insertRole(conn, account, roleKey, code, managerAdminCode = null) {
     const role = ROLES[roleKey];
     const roleTable = tables[roleKey === 'admin' ? 'admins' : roleKey === 'lecturer' ? 'lecturers' : 'students'];
-    await conn.execute(`INSERT INTO ${roleTable} (${role.code},TenTaiKhoan) VALUES (?,?)`, [code, account]);
+    if (roleKey === 'admin') {
+      await conn.execute(`INSERT INTO ${roleTable} (${role.code},TenTaiKhoan,MaCapTren) VALUES (?,?,?)`, [code, account, managerAdminCode || null]);
+    } else {
+      await conn.execute(`INSERT INTO ${roleTable} (${role.code},TenTaiKhoan) VALUES (?,?)`, [code, account]);
+    }
   }
   function validateCode(roleKey, code) {
     const digits = roleKey === 'admin' ? 5 : 6;
@@ -112,12 +116,12 @@ function createUserDAL(pool, config = {}, transaction = withTransaction) {
     await transaction(async (conn) => {
       await lockDemoMutex(conn);
       await conn.execute(`INSERT INTO ${tables.users} (TenTaiKhoan,Email,Ho,Ten,MatKhau,TrangThai) VALUES (?,?,?,?,?,?)`, [input.account, input.email.trim(), input.ho.trim(), input.ten.trim(), await hashPassword(input.password), input.status || 'Active']);
-      await insertRole(conn, input.account, roleKey, String(input.code));
-      if (input.managerAdminCode) {
-        if (roleKey === 'admin') {
-          if (String(input.managerAdminCode) === String(input.code)) throw new AppError(422, 'VALIDATION_ERROR', 'Quản trị viên không thể tự quản lý chính mình.');
-          await conn.execute(`INSERT INTO ${tables.adminManagers} (MaCapTren,MaCapDuoi) VALUES (?,?)`, [input.managerAdminCode, input.code]);
-        } else if (roleKey === 'lecturer') {
+      if (roleKey === 'admin' && input.managerAdminCode && String(input.managerAdminCode) === String(input.code)) {
+        throw new AppError(422, 'VALIDATION_ERROR', 'Quản trị viên không thể tự quản lý chính mình.');
+      }
+      await insertRole(conn, input.account, roleKey, String(input.code), roleKey === 'admin' ? (input.managerAdminCode || null) : null);
+      if (input.managerAdminCode && roleKey !== 'admin') {
+        if (roleKey === 'lecturer') {
           await conn.execute(`INSERT INTO ${tables.lecturerManagers} (MaCanBo,MaGiangVien) VALUES (?,?)`, [input.managerAdminCode, input.code]);
         } else {
           await conn.execute(`INSERT INTO ${tables.studentManagers} (MaCanBo,MSSV) VALUES (?,?)`, [input.managerAdminCode, input.code]);
@@ -153,17 +157,16 @@ function createUserDAL(pool, config = {}, transaction = withTransaction) {
       await writePhones(conn, account, phones);
       if (current.roleKey === 'admin' && input.managerAdminCode !== undefined) {
         const manager = String(input.managerAdminCode || '');
-        await conn.execute(`DELETE FROM ${tables.adminManagers} WHERE MaCapDuoi=?`, [current.code]);
         if (manager) {
           if (!/^\d{5}$/.test(manager)) throw new AppError(422, 'VALIDATION_ERROR', 'Mã quản trị viên cấp trên phải gồm 5 chữ số.', { managerAdminCode: 'Expected five digits.' });
           if (manager === current.code) throw new AppError(422, 'VALIDATION_ERROR', 'Quản trị viên không thể tự quản lý chính mình.');
-          const [descendants] = await conn.execute(`WITH RECURSIVE descendants(code) AS (
-            SELECT MaCapDuoi FROM ${tables.adminManagers} WHERE MaCapTren=?
-            UNION DISTINCT SELECT q.MaCapDuoi FROM ${tables.adminManagers} q JOIN descendants d ON q.MaCapTren=d.code
-          ) SELECT 1 FROM descendants WHERE code=? LIMIT 1`, [current.code, manager]);
-          if (descendants.length) throw new AppError(409, 'MANAGEMENT_CYCLE', 'Không thể chọn cấp trên vì sẽ tạo chu trình phân cấp quản trị.');
-          await conn.execute(`INSERT INTO ${tables.adminManagers} (MaCapTren,MaCapDuoi) VALUES (?,?)`, [manager, current.code]);
+          const [ancestors] = await conn.execute(`WITH RECURSIVE hierarchy(code, parent) AS (
+            SELECT MaCanBo, MaCapTren FROM ${tables.admins} WHERE MaCanBo=?
+            UNION DISTINCT SELECT q.MaCanBo, q.MaCapTren FROM ${tables.admins} q JOIN hierarchy h ON q.MaCanBo=h.parent WHERE h.parent IS NOT NULL
+          ) SELECT 1 FROM hierarchy WHERE code=? LIMIT 1`, [manager, current.code]);
+          if (ancestors.length) throw new AppError(409, 'MANAGEMENT_CYCLE', 'Không thể chọn cấp trên vì sẽ tạo chu trình phân cấp quản trị.');
         }
+        await conn.execute(`UPDATE ${tables.admins} SET MaCapTren=? WHERE MaCanBo=?`, [manager || null, current.code]);
       }
     }, pool);
     return { ok: true, user: await getByAccount(account) };
@@ -190,7 +193,7 @@ function createUserDAL(pool, config = {}, transaction = withTransaction) {
       await conn.execute(`DELETE FROM ${tables.phones} WHERE TenTaiKhoan=?`, [account]);
       if (user.roleKey === 'admin') {
         await conn.execute(`DELETE FROM ${tables.subjectAdmins} WHERE MaCanBo=?`, [user.code]);
-        await conn.execute(`DELETE FROM ${tables.adminManagers} WHERE MaCapTren=? OR MaCapDuoi=?`, [user.code, user.code]);
+        await conn.execute(`UPDATE ${tables.admins} SET MaCapTren=NULL WHERE MaCapTren=?`, [user.code]);
         await conn.execute(`DELETE FROM ${tables.lecturerManagers} WHERE MaCanBo=?`, [user.code]);
         await conn.execute(`DELETE FROM ${tables.studentManagers} WHERE MaCanBo=?`, [user.code]);
       } else if (user.roleKey === 'lecturer') {
