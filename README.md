@@ -19,16 +19,16 @@ python -m http.server 8080
 
 Hệ thống tự nhận diện vai trò từ tên tài khoản / mã cán bộ:
 
-| Vai trò | Tài khoản / Mã cán bộ | Mật khẩu | Họ tên | Trạng thái & Phạm vi |
+| Vai trò | Tài khoản / Mã | Mật khẩu | Họ và tên | Trạng thái & Phạm vi |
 |---|---|---|---|---|
-| Quản trị viên | `00001` | `Admin@123` | Quản trị viên 00001 | Active — Quản trị toàn hệ thống |
-| Quản trị viên | `00002` | `Admin@123` | Quản trị viên 00002 | Active — Quản trị toàn hệ thống |
-| Giảng viên | `a.nguyen` | `Lecturer@123` | Nguyễn Văn A (`00001`) | Active — Phụ trách `261A1`, `261A3` |
-| Giảng viên | `b.tran` | `Lecturer@123` | Trần Thị B (`00002`) | Active — Phụ trách `261A2`, `251A1` |
-| Sinh viên | `c.le` | `Student@123` | Lê Văn C (`240001`) | Active — Học `261A1`, `261A2`, `261A3` |
-| Sinh viên | `d.pham` | `Student@123` | Phạm Thị D (`240002`) | Active — Học `261A1`, `261A2`, `251A1` |
-| Sinh viên | `f.do` | `Student@123` | Đỗ Thị F (`240004`) | Active — Học `261A1`, `261A2`, `261A3` |
-| Sinh viên | `e.vo` | `Student@123` | Võ Văn E (`240003`) | **Inactive** — Dùng test chặn đăng nhập (có thể vào Admin mở khóa) |
+| Quản trị viên | `admin1` / `00001` | `Admin@123` | Nguyễn Quản Trị 1 (`00001`) | Active — Quản trị toàn hệ thống |
+| Quản trị viên | `admin2` / `00002` | `Admin@123` | Trần Quản Trị 2 (`00002`) | Active — Quản trị toàn hệ thống |
+| Giảng viên | `a.nguyen` | `Lecturer@123` | Nguyễn Văn A (`00001`) | Active — Phụ trách `MT2013_261_A1`, `MT2039_261_A3` |
+| Giảng viên | `b.tran` | `Lecturer@123` | Trần Thị B (`00002`) | Active — Phụ trách `MT2003_261_A2`, `UD1001_251_A1` |
+| Sinh viên | `c.le` | `Student@123` | Lê Văn C (`240001`) | Active — Tham gia `MT2013_261_A1`, `MT2003_261_A2`, `MT2039_261_A3` |
+| Sinh viên | `d.pham` | `Student@123` | Phạm Thị D (`240002`) | Active — Tham gia `MT2013_261_A1`, `MT2003_261_A2`, `UD1001_251_A1` |
+| Sinh viên | `f.do` | `Student@123` | Đỗ Thị F (`240004`) | Active — Tham gia `MT2013_261_A1`, `MT2003_261_A2`, `MT2039_261_A3` |
+| Sinh viên | `e.vo` | `Student@123` | Võ Văn E (`240003`) | **Inactive** — Dùng test chặn đăng nhập (vào Admin mở khóa) |
 
 ## Cấu trúc
 

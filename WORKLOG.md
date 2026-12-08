@@ -58,3 +58,11 @@ Kiểm tra: render 38/38 trang, 451 liên kết nội bộ hợp lệ.
 - Thay toàn bộ logo và avatar của cả 3 vai trò bằng ảnh `assets/cha-do.jpg` (từ `chá dò.jpg`).
 - Xóa thư mục rỗng thừa `hk261_db_lms_UI/hk261_db_lms_UI/`.
 - Kiểm tra: `node --check` đạt; render 39/39 trang, 929+ liên kết và kiểm tra toàn bộ ảnh nội bộ hợp lệ, 5/5 bài test phân quyền đạt (`0` lỗi).
+
+## Lần 7 (2026-12-03) - điều chỉnh dữ liệu, form và logic khớp 100% EERD v3 & Mapping v3 (giữ nguyên giao diện BK-LMS)
+- Bỏ thực thể `KHOA` (không còn trong EERD v3); `MON_HOC` chỉ gồm `MaMon`, `TenMon` và `QUAN_LY_MON`.
+- Tách thuộc tính phức hợp `NGUOI_DUNG.HoVaTen` thành `Ho` và `Ten` trên toàn bộ form tạo/sửa người dùng và hồ sơ sinh viên; gộp `QUAN_TRI_VIEN` (`MaCanBo`) là phân lớp của `NGUOI_DUNG` (hỗ trợ xem/tạo/sửa QTV trong `admin/users` khớp `QUAN_LY_QTV`).
+- Cập nhật `LOP_HOC` theo khóa phức hợp `(MaMon, HocKy, TenLop)`, thêm thuộc tính `TrangThai` (`Đang mở` / `Đã đóng`) và thuộc tính dẫn xuất `Sĩ số`.
+- Hỗ trợ đa trị `NOI_DUNG_THONG_BAO`, `NOI_DUNG_HOC_LIEU` (đổi sang `TieuDe` + lưu `MaGiangVien` đăng), `TEP_BAI_TAP` và `NOI_DUNG_BAI_NOP`.
+- Bổ sung `TenForum` + `MaGiangVien` cho `FORUM` (form tạo forum nhập tên); hiển thị rõ tác giả (`MaGiangVien` / `MSSV`) cho `BAI_VIET`.
+- Bổ sung `TrongSo (%)` cho `BAI_TAP` và tính `DiemTrungBinh` (`THAM_GIA`) theo trung bình có trọng số; tách bảng lượt làm quiz `LAM_QUIZ` (`LanLamThu`, `ThoiGianBatDau`, `NoiDungBaiLam`, `DiemSo`) và bảng nộp file `NOP_BAI`.
