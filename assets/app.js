@@ -6,7 +6,7 @@
   let liveSession = null;
   let liveSchemaKind = 'demo';
   let mountVersion = 0;
-  const liveData = { departments: [], classes: [] };
+  const liveData = { departments: [], classes: [], gpa: null, gradeReport: null, classGradebook: null };
 
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -257,6 +257,15 @@
     SubjectDAL: Object.freeze({
       listSubjects: () => window.LMS_API.request('/subjects'),
       getByCode: (value) => window.LMS_API.request('/subjects/' + encodeURIComponent(value)),
+    }),
+    GradebookDAL: Object.freeze({
+      getStudentGpa: () => window.LMS_API.request('/grades/gpa'),
+      getStudentGradeReport: (subject, term, name) =>
+        window.LMS_API.request('/grades/student?' + new URLSearchParams({ subject, term, name })),
+      getClassGradebook: (subject, term, name) =>
+        window.LMS_API.request('/grades/class?' + new URLSearchParams({ subject, term, name })),
+      getStudentGradeDetail: (subject, term, name, mssv = '') =>
+        window.LMS_API.request('/grades/detail?' + new URLSearchParams(mssv ? { subject, term, name, mssv } : { subject, term, name })),
     }),
   });
 
@@ -590,6 +599,8 @@
     const c = cur();
     const s = subjectOf(c.subject);
     const t = teacherOf(c.teacherCode);
+    const teacherDisplay = c.teacherName || fullName(t);
+    const sizeDisplay = c.classCount != null ? c.classCount : c.studentCodes.length;
     return head(
       `${s.name} (${s.code}) — HK${c.term} · ${c.name}`,
       meta([
@@ -597,8 +608,8 @@
         ['Học kỳ', esc(c.term)],
         ['Tên lớp', code(c.name)],
         ['Trạng thái', sbadge(c.status)],
-        ['Giảng viên', esc(fullName(t))],
-        ['Sĩ số', c.studentCodes.length],
+        ['Giảng viên', esc(teacherDisplay)],
+        ['Sĩ số', sizeDisplay],
       ])
     );
   };
@@ -2179,6 +2190,21 @@
     const u = liveSession.user;
     const phoneRows = (u.phones.length ? u.phones : ['']).map((p, i) =>
       `<div class="phone-row"><input name="phone[]" value="${esc(p)}" pattern="(\\+84|0)[0-9]{9}" placeholder="+84901234567">${i ? '<button type="button" class="btn btn-link" data-remove-phone>Xóa</button>' : ''}</div>`).join('');
+    const gpaInfo = liveData.gpa;
+    let gpaCardHtml;
+    if (gpaInfo) {
+      const clsRows = (gpaInfo.classes || []).map((c) => {
+        const cc = classKey(c.subject, c.term, c.name);
+        return `<a class="fw-medium" href="${withClass('grades.html', cc)}">${esc(c.subjectName || c.subject)} (${esc(c.subject)} · HK${esc(c.term)} · ${esc(c.name)})</a> <span class="muted">· ${sbadge(c.status)} · Điểm TB: <strong>${fmt(c.average)}</strong></span>`;
+      });
+      gpaCardHtml = card(
+        `<h2>Kết quả học tập (TV4)</h2>` +
+        `<div class="kv"><span>GPA tích lũy (${gpaInfo.soLopDaCoDiem}/${gpaInfo.tongSoLopThamGia} lớp đã có điểm)</span><strong>${esc(gpaInfo.gpa)} / 10.00</strong></div>` +
+        `<div class="mt-3">${list(clsRows, 'Chưa tham gia lớp học phần nào.')}</div>`
+      );
+    } else {
+      gpaCardHtml = card('<h2>Kết quả học tập (TV4)</h2><p>Chưa tải được dữ liệu GPA từ API bảng điểm.</p>');
+    }
     return head('Hồ sơ cá nhân', meta([['Tài khoản', code(u.account)], ['MSSV', code(u.code)], ['Email', esc(u.email)]])) +
       card(`<form id="form-profile"><div class="form-grid">
         ${field('Họ và tên đệm', `<input name="ho" required value="${esc(u.ho)}">`)}
@@ -2186,20 +2212,168 @@
         ${field('Số điện thoại', `<div id="phone-list">${phoneRows}</div><button type="button" class="btn btn-secondary btn-sm mt-1" data-add-phone="#phone-list">+ Thêm số điện thoại</button>`)}
         ${field('Mật khẩu mới', '<input type="password" name="password" autocomplete="new-password" pattern="[!-~]{8,200}" placeholder="Để trống nếu không đổi">')}
         </div><div class="form-actions"><button type="submit" class="btn primary">Lưu thay đổi</button></div></form>`) +
-      card('<h2>Kết quả học tập</h2><p>GPA và bảng điểm sẽ được nối khi module TV4 được bàn giao.</p>');
+      gpaCardHtml;
   }
   function renderLiveClasses() {
-    return head(CTX.role === 'lecturer' ? 'Các lớp đang dạy' : 'Các lớp của tôi') +
-      card(table(['Môn học', 'Học kỳ', 'Lớp', 'Trạng thái'], liveData.classes.map(c =>
-        [`${code(c.subject)} ${esc(c.subjectName || '')}`, esc(c.term), code(c.name), sbadge(c.status)]), { empty: 'Chưa được phân vào lớp nào.' })) +
-      '<p class="muted">Danh sách đọc từ MySQL thử nghiệm. Quản lý lớp và nội dung học tập sẽ được nối bởi các module còn lại.</p>';
+    const isLect = CTX.role === 'lecturer';
+    const heads = isLect
+      ? ['Môn học', 'Học kỳ', 'Lớp', 'Sĩ số', 'Trạng thái', 'Bảng điểm']
+      : ['Môn học', 'Học kỳ', 'Lớp', 'Trạng thái', 'Điểm TB', 'Bảng điểm'];
+    return head(isLect ? 'Các lớp đang dạy' : 'Các lớp của tôi') +
+      card(table(heads, liveData.classes.map(c => {
+        const cc = classKey(c.subject, c.term, c.name);
+        const link = btn('Xem bảng điểm', 'sm', withClass(isLect ? 'gradebook.html' : 'grades.html', cc));
+        return isLect
+          ? [`${code(c.subject)} ${esc(c.subjectName || '')}`, esc(c.term), code(c.name), c.classCount ?? 0, sbadge(c.status), link]
+          : [`${code(c.subject)} ${esc(c.subjectName || '')}`, esc(c.term), code(c.name), sbadge(c.status), fmt(c.average), link];
+      }), { empty: 'Chưa được phân vào lớp nào.' })) +
+      '<p class="muted">Danh sách đọc từ MySQL thử nghiệm. Chọn "Xem bảng điểm" để xem kết quả học tập chi tiết (TV4).</p>';
+  }
+  function renderLiveStudentGrades() {
+    const c = cur();
+    const s = subjectOf(c.subject);
+    const mssv = CTX.session.code;
+    const report = liveData.gradeReport || { items: [], diemTrungBinh: c.average ?? null, demoOnly: false };
+    const items = report.items || [];
+    const avg = report.diemTrungBinh != null ? Number(report.diemTrungBinh).toFixed(2) : '—';
+    const avgPct = avg !== '—' ? `${(Number(avg) * 10).toFixed(1)} %` : '—';
+    const totalW = items.reduce((sum, x) => sum + (Number(x.trongSo) || 0), 0);
+    const rows = items.map((it) => {
+      const pct = it.diem != null ? `${(Number(it.diem) * 10).toFixed(1)} %` : '—';
+      return [
+        `<div class="d-flex align-items-center gap-2">${actIcon(it.loai === 'Quiz' ? 'quiz' : 'assign')}<div><div class="muted" style="font-size:.72rem;text-transform:uppercase">${esc(it.loai)}</div><span class="fw-medium">${esc(it.tenBaiTap)}</span></div></div>`,
+        `${it.trongSo}%`,
+        sbadge(it.trangThai),
+        esc(it.thoiGian ?? '—'),
+        fmt(it.diem),
+        '0–10',
+        pct,
+      ];
+    });
+    if (items.length || avg !== '—') {
+      rows.push({
+        attrs: ' class="row-total"',
+        cells: [`Σ Điểm trung bình lớp (THAM_GIA) — ${esc(s.name)} (${esc(c.name)})`, items.length ? `${totalW}%` : '—', '', '', avg, '0–10', avgPct],
+      });
+    }
+    return (
+      courseHead() +
+      tabs('grades') +
+      `<div class="d-flex align-items-center gap-3 mb-3">
+        ${brandImg('profile-avatar-img sm', CTX.session.name)}
+        <div>
+          <div class="fw-bold" style="color:var(--bk-teal);font-size:1.08rem">${esc(CTX.session.name)}</div>
+          <div class="muted">Báo cáo điểm (TV4) · MSSV ${code(mssv)}</div>
+        </div>
+      </div>` +
+      (report.demoOnly
+        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng BAI_TAP/QUIZ và Function 2.4; hiện chỉ đọc <code>THAM_GIA.DiemTrungBinh</code>. Chạy với bản sao CO2014 để hiển thị đủ điểm thành phần.</p>'
+        : '') +
+      card(
+        table(['Mục điểm', 'Trọng số', 'Trạng thái', 'Thời gian', 'Điểm', 'Khoảng', 'Phần trăm'], rows, { empty: 'Chưa có đầu điểm nào trong lớp này.' }) +
+          '<p class="muted mt-2 mb-0">Điểm trung bình lớp được tính theo trọng số (%) qua Stored Function <code>fn_TinhDiemTrungBinhLop</code> (thang 10, làm tròn 2 chữ số thập phân).</p>'
+      )
+    );
+  }
+  function renderLiveLecturerGradebook() {
+    const c = cur();
+    const gb = liveData.classGradebook || { items: [], students: [], demoOnly: false };
+    const items = gb.items || [];
+    const students = gb.students || [];
+    return (
+      courseHead() +
+      tabs('gradebook') +
+      (gb.demoOnly
+        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng BAI_TAP/QUIZ; hiện chỉ đọc danh sách sinh viên và <code>THAM_GIA.DiemTrungBinh</code>.</p>'
+        : '') +
+      card(
+        `<h2>Bảng điểm lớp ${code(classLabel(c))}</h2>` +
+          table(
+            ['MSSV', 'Họ và tên', ...items.map((i) => `${esc(i.tenBaiTap)} (${i.trongSo}%)`), 'Điểm TB (THAM_GIA)', ''],
+            students.map((st) => [
+              code(st.mssv),
+              esc(st.hoTen),
+              ...items.map((it) => fmt(st.diemThanhPhan ? st.diemThanhPhan[it.maBaiTap] : null)),
+              `<strong>${fmt(st.diemTrungBinh)}</strong>`,
+              btn('Chi tiết', 'sm', withClass('grade-detail.html?s=' + encodeURIComponent(st.mssv), c.code)),
+            ]),
+            { empty: 'Chưa có sinh viên trong lớp.' }
+          )
+      )
+    );
+  }
+  function renderLiveLecturerGradeDetail() {
+    const c = cur();
+    const report = liveData.gradeReport || { studentInfo: null, items: [], diemTrungBinh: null, demoOnly: false };
+    const st = report.studentInfo;
+    if (!st) {
+      return courseHead() + tabs('gradebook') + card('<p class="empty-state">Không tìm thấy sinh viên trong lớp này.</p>');
+    }
+    const items = report.items || [];
+    const avg = report.diemTrungBinh != null ? Number(report.diemTrungBinh).toFixed(2) : '—';
+    const totalW = items.reduce((sum, x) => sum + (Number(x.trongSo) || 0), 0);
+    const rows = items.map((it) => [
+      code(it.maBaiTap),
+      esc(it.tenBaiTap),
+      esc(it.loai),
+      `${it.trongSo}%`,
+      sbadge(it.trangThai),
+      esc(it.thoiGian ?? '—'),
+      fmt(it.diem),
+    ]);
+    if (items.length || avg !== '—') {
+      rows.push({
+        attrs: ' class="row-total"',
+        cells: ['', `Σ Điểm trung bình lớp (${classLabel(c)})`, '', items.length ? `${totalW}%` : '—', '', '', avg],
+      });
+    }
+    return (
+      head(
+        `Chi tiết điểm của ${esc(st.hoTen)}`,
+        `<span class="d-inline-flex align-items-center gap-2 mt-1">${brandImg('profile-avatar-img xs', st.hoTen)}<span>MSSV ${code(st.mssv)}${st.email ? ` · ${esc(st.email)}` : ''}</span></span>`,
+        '',
+        [['Bảng điểm', withClass('gradebook.html', c.code)]]
+      ) +
+      (report.demoOnly
+        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng BAI_TAP/QUIZ; hiện chỉ đọc <code>THAM_GIA.DiemTrungBinh</code>.</p>'
+        : '') +
+      card(table(['Mã', 'Tên bài tập', 'Loại', 'Trọng số', 'Trạng thái', 'Thời gian', 'Điểm'], rows, { empty: 'Chưa có bài tập nào.' }))
+    );
   }
   PAGES['student/profile'].render = renderLiveProfile;
   PAGES['student/courses'].render = renderLiveClasses;
+  PAGES['student/grades'].render = renderLiveStudentGrades;
   PAGES['lecturer/courses'].render = renderLiveClasses;
+  PAGES['lecturer/gradebook'].render = renderLiveLecturerGradebook;
+  PAGES['lecturer/grade-detail'].render = renderLiveLecturerGradeDetail;
   PAGES['admin/dashboard'].render = () => head('Quản trị TV6') + card(
     '<h2>Quản lý hệ thống</h2>' + list(['<a href="users.html">Người dùng</a>', '<a href="subjects.html">Môn học</a>']) +
     '<p class="muted">Thống kê và quản lý lớp học thuộc TV5, chưa được nối trong bản thử TV6.</p>');
+
+  function hydrateClassesFromApi(rows) {
+    const roleKey = liveSession?.role;
+    const codeVal = liveSession?.code;
+    DB.classes = (rows || []).map((c) => ({
+      code: classKey(c.subject, c.term, c.name),
+      subject: c.subject,
+      term: c.term,
+      name: c.name,
+      status: c.status,
+      classCount: c.classCount ?? 0,
+      teacherCode: roleKey === 'lecturer' ? codeVal : '',
+      teacherName: c.teacherName || '',
+      studentCodes: roleKey === 'student' ? [codeVal] : [],
+      average: c.average ?? null,
+    }));
+    const seenSub = new Set();
+    DB.subjects = [];
+    for (const c of rows || []) {
+      if (!seenSub.has(c.subject)) {
+        seenSub.add(c.subject);
+        DB.subjects.push({ code: c.subject, name: c.subjectName || c.subject, admins: [] });
+      }
+    }
+  }
 
   let apiPageReady = false;
   async function mount() {
@@ -2215,9 +2389,17 @@
       const u = session.user;
       liveSession = u ? { ...u, role: u.roleKey, user: u } : null;
       CTX.session = liveSession;
+      liveData.gpa = null;
+      liveData.gradeReport = null;
+      liveData.classGradebook = null;
       const key = document.body.dataset.page || 'index';
       const pageKey = CTX.role ? `${CTX.role}/${key}` : key;
-      const allowed = new Set(['index', 'login', 'sitemap', 'admin/dashboard', 'admin/users', 'admin/user-create', 'admin/user-edit', 'admin/subjects', 'admin/subject-create', 'student/profile', 'student/courses', 'lecturer/courses']);
+      const allowed = new Set([
+        'index', 'login', 'sitemap',
+        'admin/dashboard', 'admin/users', 'admin/user-create', 'admin/user-edit', 'admin/subjects', 'admin/subject-create',
+        'student/profile', 'student/courses', 'student/grades',
+        'lecturer/courses', 'lecturer/gradebook', 'lecturer/grade-detail',
+      ]);
       if (CTX.role && liveSession && CTX.role === liveSession.role) {
         if (['admin/users', 'admin/user-create', 'admin/user-edit', 'admin/subjects', 'admin/subject-create'].includes(pageKey)) {
           DB.users = await apiRequest('/users');
@@ -2228,8 +2410,39 @@
         if (pageKey === 'student/profile') {
           const me = await apiRequest('/me');
           liveSession = { ...me, role: me.roleKey, user: me };
+          try { liveData.gpa = await apiRequest('/grades/gpa'); } catch (_) { liveData.gpa = null; }
         }
-        if (['student/courses', 'lecturer/courses'].includes(pageKey)) liveData.classes = await apiRequest('/my-classes');
+        if (['student/courses', 'lecturer/courses', 'student/grades', 'lecturer/gradebook', 'lecturer/grade-detail'].includes(pageKey)) {
+          liveData.classes = await apiRequest('/my-classes');
+          hydrateClassesFromApi(liveData.classes);
+        }
+        if (['student/grades', 'lecturer/gradebook', 'lecturer/grade-detail'].includes(pageKey)) {
+          const requested = qp('c', '');
+          const targetCls = requested ? DB.classes.find((x) => x.code === requested) : DB.classes[0];
+          if (targetCls) {
+            const baseQs = { subject: targetCls.subject, term: targetCls.term, name: targetCls.name };
+            if (pageKey === 'student/grades') {
+              liveData.gradeReport = await apiRequest('/grades/student?' + new URLSearchParams(baseQs));
+              if (liveData.gradeReport?.classInfo) {
+                targetCls.teacherName = liveData.gradeReport.classInfo.teacherName || '';
+                targetCls.classCount = liveData.gradeReport.classInfo.classCount ?? targetCls.classCount;
+              }
+            } else if (pageKey === 'lecturer/gradebook') {
+              liveData.classGradebook = await apiRequest('/grades/class?' + new URLSearchParams(baseQs));
+              if (liveData.classGradebook?.classInfo) {
+                targetCls.teacherName = liveData.classGradebook.classInfo.teacherName || '';
+                targetCls.classCount = liveData.classGradebook.classInfo.classCount ?? targetCls.classCount;
+              }
+            } else {
+              const sParam = qp('s', '');
+              liveData.gradeReport = await apiRequest('/grades/detail?' + new URLSearchParams(sParam ? { ...baseQs, mssv: sParam } : baseQs));
+              if (liveData.gradeReport?.classInfo) {
+                targetCls.teacherName = liveData.gradeReport.classInfo.teacherName || '';
+                targetCls.classCount = liveData.gradeReport.classInfo.classCount ?? targetCls.classCount;
+              }
+            }
+          }
+        }
         if (version !== mountVersion) return;
         if (!allowed.has(pageKey)) {
           CTX.session = liveSession;

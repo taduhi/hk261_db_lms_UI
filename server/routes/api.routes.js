@@ -5,7 +5,7 @@ const { buildAuthRouter, asyncRoute, sendData, csrf } = require('./auth.routes')
 
 function buildApiRouter(express, deps) {
   const router = express.Router();
-  const { authDAL, userDAL, subjectDAL, classDAL } = deps;
+  const { authDAL, userDAL, subjectDAL, classDAL, gradebookDAL } = deps;
   const requireAuth = (req, _res, next) => req.user
     ? next()
     : next(new AppError(401, 'AUTH_REQUIRED', 'Vui lòng đăng nhập.'));
@@ -65,6 +65,55 @@ function buildApiRouter(express, deps) {
     });
     sendData(res, { allowed });
   }));
+
+  const readClassParams = (query) => {
+    const subject = String(query?.subject || '').trim();
+    const term = String(query?.term || '').trim();
+    const name = String(query?.name || '').trim();
+    if (!subject || !term || !name) {
+      throw new AppError(422, 'VALIDATION_ERROR', 'Thiếu thông tin lớp học phần (subject, term, name).');
+    }
+    return { maMon: subject, hocKy: term, tenLop: name };
+  };
+
+  router.get('/grades/gpa', requireAuth, asyncRoute(async (req, res) => {
+    if (req.user.roleKey !== 'student') throw new AppError(403, 'FORBIDDEN', 'Chỉ sinh viên xem được GPA cá nhân.');
+    const [summary, classes] = await Promise.all([
+      gradebookDAL.computeStudentOverallGPA(req.user.code),
+      classDAL.listForUser(req.user),
+    ]);
+    sendData(res, { ...summary, classes });
+  }));
+
+  router.get('/grades/student', requireAuth, asyncRoute(async (req, res) => {
+    if (req.user.roleKey !== 'student') throw new AppError(403, 'FORBIDDEN', 'Chỉ sinh viên xem được bảng điểm cá nhân.');
+    const classKey = readClassParams(req.query);
+    const ok = await authDAL.checkClassAccess({ role: 'student', userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không thuộc lớp học phần này.');
+    sendData(res, await gradebookDAL.getStudentGradeReport(classKey, req.user.code));
+  }));
+
+  router.get('/grades/class', requireAuth, asyncRoute(async (req, res) => {
+    if (req.user.roleKey !== 'lecturer') throw new AppError(403, 'FORBIDDEN', 'Chỉ giảng viên xem được bảng điểm lớp.');
+    const classKey = readClassParams(req.query);
+    const ok = await authDAL.checkClassAccess({ role: 'lecturer', userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không phụ trách lớp học phần này.');
+    sendData(res, await gradebookDAL.getClassGradebook(classKey));
+  }));
+
+  router.get('/grades/detail', requireAuth, asyncRoute(async (req, res) => {
+    if (req.user.roleKey !== 'lecturer') throw new AppError(403, 'FORBIDDEN', 'Chỉ giảng viên xem được chi tiết điểm sinh viên.');
+    const classKey = readClassParams(req.query);
+    const ok = await authDAL.checkClassAccess({ role: 'lecturer', userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không phụ trách lớp học phần này.');
+    const mssv = String(req.query.mssv || '').trim();
+    if (mssv) {
+      const enrolled = await authDAL.checkClassAccess({ role: 'student', userCode: mssv, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+      if (!enrolled) throw new AppError(404, 'NOT_FOUND', 'Sinh viên không thuộc lớp học phần này.');
+    }
+    sendData(res, await gradebookDAL.getStudentGradeReport(classKey, mssv));
+  }));
+
   return router;
 }
 
