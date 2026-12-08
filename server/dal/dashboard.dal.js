@@ -216,11 +216,13 @@ function createDashboardDAL(pool, config = {}) {
     const notifs = [];
 
     for (const item of timeline.slice(0, 5)) {
+      const targetPage = item.loai === 'Quiz' ? 'quiz-intro.html' : 'submit.html';
       notifs.push({
+        id: `deadline:${item.classCode}:${item.maBaiTap}`,
         type: 'deadline',
         title: `${item.loai}: ${item.tenBaiTap}`,
         sub: `${item.maMon} · HK${item.hocKy} · ${item.tenLop} · Hạn: ${item.hanNop} (${item.trangThai})`,
-        href: `grades.html?c=${encodeURIComponent(item.classCode)}`,
+        href: `${targetPage}?i=${encodeURIComponent(item.maBaiTap)}&c=${encodeURIComponent(item.classCode)}`,
         classCode: item.classCode,
       });
     }
@@ -228,10 +230,11 @@ function createDashboardDAL(pool, config = {}) {
     for (const ann of annRows) {
       const cc = `${ann.MaMon}_${ann.HocKy}_${ann.TenLop}`;
       notifs.push({
+        id: `announcement:${cc}:${ann.MaThongBao}`,
         type: 'announcement',
         title: ann.TieuDe,
         sub: `${ann.MaMon} · HK${ann.HocKy} · ${ann.TenLop}${ann.TomTat ? ' — ' + String(ann.TomTat).slice(0, 72) : ''}`,
-        href: `grades.html?c=${encodeURIComponent(cc)}`,
+        href: `announcements.html?c=${encodeURIComponent(cc)}`,
         classCode: cc,
       });
     }
@@ -294,10 +297,11 @@ function createDashboardDAL(pool, config = {}) {
     if (user.roleKey === 'lecturer') {
       const pending = await getLecturerPendingGrading(user.code);
       return pending.items.slice(0, 10).map((it) => ({
+        id: `grading:${it.classCode}:${it.maBaiTap}`,
         type: 'grading',
         title: `${it.tenBaiTap} (${it.soBaiChoCham} bài chờ chấm)`,
         sub: `${it.maMon} · HK${it.hocKy} · ${it.tenLop} · Hạn: ${it.hanNop}`,
-        href: `assignments.html?c=${encodeURIComponent(it.classCode)}`,
+        href: `submissions.html?i=${encodeURIComponent(it.maBaiTap)}&c=${encodeURIComponent(it.classCode)}`,
         classCode: it.classCode,
       }));
     }
@@ -306,6 +310,7 @@ function createDashboardDAL(pool, config = {}) {
       const notifs = [];
       if (stats.inactiveUsers > 0) {
         notifs.push({
+          id: `admin:inactive:${stats.inactiveUsers}`,
           type: 'admin',
           title: `${stats.inactiveUsers} tài khoản đang ở trạng thái Inactive`,
           sub: 'Kiểm tra danh sách người dùng để quản lý trạng thái khóa/mở khóa.',
@@ -314,6 +319,7 @@ function createDashboardDAL(pool, config = {}) {
       }
       if (stats.pendingSubmissions > 0) {
         notifs.push({
+          id: `admin:pending:${stats.pendingSubmissions}`,
           type: 'admin',
           title: `${stats.pendingSubmissions} bài nộp đang chờ giảng viên chấm điểm`,
           sub: `Hiện có ${stats.activeClasses} lớp đang học và ${stats.totalEnrollments} lượt đăng ký.`,
@@ -323,6 +329,7 @@ function createDashboardDAL(pool, config = {}) {
       const emptyClasses = (stats.topClasses || []).filter((c) => c.classCount === 0);
       if (emptyClasses.length > 0) {
         notifs.push({
+          id: `admin:empty:${emptyClasses.length}`,
           type: 'admin',
           title: `${emptyClasses.length} lớp học phần chưa có sinh viên tham gia`,
           sub: 'Bấm để mở danh sách lớp học và gán sinh viên.',

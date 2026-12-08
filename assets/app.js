@@ -41,6 +41,7 @@
   const FLASH_KEY = 'lms_hcmut_flash_v1';
   const VIEW_KEY = 'lms_hcmut_course_view_v1';
   const SORT_KEY = 'lms_hcmut_course_sort_v1';
+  const NOTIF_READ_PREFIX = 'lms_hcmut_notif_read_v1:';
   const MEM = {};
 
   function lsGet(k) {
@@ -393,7 +394,77 @@
   const classOf = (c) => DB.classes.find((x) => x.code === c);
   const classKey = (subject, term, name) => `${subject}_${term}_${name}`;
   const classLabel = (c) => `${c.subject} · HK${c.term} · ${c.name}`;
+  const fileDownloadUrl = (c, filename) => {
+    if (!c || !filename) return '';
+    const text = String(filename).trim();
+    if (/^https?:\/\//i.test(text)) return text;
+    return '/api/files/download?' + new URLSearchParams({
+      subject: c.subject, term: c.term, name: c.name, file: text,
+    }).toString();
+  };
+  const isDownloadableFileName = (text) => {
+    const t = String(text || '').trim();
+    if (!t || /\s{2,}/.test(t)) return false;
+    if (/^https?:\/\//i.test(t)) return true;
+    return /^[^\\/:*?"<>|]+\.(pdf|docx?|pptx?|xlsx?|zip|rar|7z|sql|txt|md|csv|json)$/i.test(t);
+  };
+  const renderFileBadgeOrLink = (c, text) => {
+    const t = String(text || '').trim();
+    if (!t) return '';
+    if (/^https?:\/\//i.test(t)) {
+      return `<a class="bk-file-chip" href="${esc(t)}" target="_blank" rel="noopener noreferrer">${esc(t)} ↗</a>`;
+    }
+    if (isDownloadableFileName(t)) {
+      return `<a class="bk-file-chip" href="${esc(fileDownloadUrl(c, t))}" download="${esc(t)}">${esc(t)} ⬇</a>`;
+    }
+    return esc(t);
+  };
+  const readFileAsBase64 = (file) =>
+    new Promise((resolve) => {
+      if (typeof FileReader === 'undefined' || !file || file.size > 2 * 1024 * 1024) return resolve('');
+      const reader = new FileReader();
+      reader.onload = () => {
+        const raw = String(reader.result || '');
+        const comma = raw.indexOf(',');
+        resolve(comma >= 0 ? raw.slice(comma + 1) : raw);
+      };
+      reader.onerror = () => resolve('');
+      reader.readAsDataURL(file);
+    });
+  async function uploadSelectedFiles(formEl, fileInput) {
+    if (!fileInput || !fileInput.files || !fileInput.files.length) return [];
+    const uploaded = [];
+    for (const fl of Array.from(fileInput.files)) {
+      if (!fl.name) continue;
+      uploaded.push(fl.name);
+      try {
+        const b64 = await readFileAsBase64(fl);
+        if (b64 && formEl?.dataset?.subject) {
+          await apiRequest('/files/upload', {
+            method: 'POST',
+            body: {
+              subject: formEl.dataset.subject,
+              term: formEl.dataset.term,
+              name: formEl.dataset.name,
+              filename: fl.name,
+              contentBase64: b64,
+            },
+          });
+        }
+      } catch (_) {
+        // Bỏ qua nếu vượt giới hạn hoặc môi trường test không hỗ trợ upload nhị phân
+      }
+    }
+    return uploaded;
+  }
   const fmt = (v) => (v == null || v === '' ? '—' : Number(v).toFixed(2));
+  const fmtTableDate = (v) => {
+    const raw = String(v || '').trim();
+    if (!raw || raw === '—') return '—';
+    const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)/.exec(raw);
+    if (!m) return esc(raw);
+    return `<span class="text-nowrap">${esc(m[1])}</span> <span class="text-nowrap muted">${esc(m[2])}</span>`;
+  };
   const code = (c) => `<span class="code">${esc(c)}</span>`;
 
   function authorDisplay(p) {
@@ -524,13 +595,15 @@
 
   function sortClasses(arr, mode) {
     const copy = arr.slice();
+    const subName = (c) => c.subjectName || subjectOf(c.subject).name || c.subject || '';
+    const clsCode = (c) => c.code || classKey(c.subject, c.term, c.name);
     if (mode === 'name') {
-      return copy.sort((a, b) => subjectOf(a.subject).name.localeCompare(subjectOf(b.subject).name, 'vi'));
+      return copy.sort((a, b) => subName(a).localeCompare(subName(b), 'vi'));
     }
     if (mode === 'code') {
-      return copy.sort((a, b) => a.code.localeCompare(b.code));
+      return copy.sort((a, b) => clsCode(a).localeCompare(clsCode(b)));
     }
-    return copy.sort((a, b) => b.term.localeCompare(a.term) || a.code.localeCompare(b.code));
+    return copy.sort((a, b) => String(b.term || '').localeCompare(String(a.term || '')) || clsCode(a).localeCompare(clsCode(b)));
   }
 
   /* ---------- 4. Helper dựng giao diện chuẩn BK-LMS ---------- */
@@ -619,6 +692,18 @@
     ]],
   ];
 
+  const COURSE_PARENT_TAB = {
+    submit: ['Bài tập & Quiz', 'quizzes.html'],
+    'submit-success': ['Bài tập & Quiz', 'quizzes.html'],
+    'quiz-intro': ['Bài tập & Quiz', 'quizzes.html'],
+    quiz: ['Bài tập & Quiz', 'quizzes.html'],
+    'forum-post': ['Diễn đàn', 'forum.html'],
+    'forum-post-edit': ['Diễn đàn', 'forum.html'],
+    'material-form': ['Học liệu & thông báo', 'materials.html'],
+    'assignment-form': ['Bài tập & Quiz', 'assignments.html'],
+    'grade-detail': ['Bảng điểm', 'gradebook.html'],
+  };
+
   const breadcrumb = (title, extraCrumbs = []) => {
     const role = CTX.role;
     if (!role || !ROLES[role]) return '';
@@ -626,15 +711,38 @@
     const items = [[ROLES[role].label, home]];
     const inCourse = COURSE_TABS[role] && state.nav === 'courses' && state.key !== 'courses';
     const c = cur();
+    const tabEntry = inCourse ? COURSE_TABS[role].find(([, , k]) => k === state.key) : null;
     if (inCourse && c) {
-      const s = subjectOf(c.subject);
-      const courseTitle = `${s.name} (${s.code}) — HK${c.term} · ${c.name}`;
-      if (title !== courseTitle) items.push([classLabel(c), withClass('course.html', c.code)]);
+      const shortTitle = `${c.subject} · HK${c.term} · ${c.name}`;
+      if (state.key !== 'course') items.push([shortTitle, withClass('course.html', c.code)]);
+      if (!tabEntry && COURSE_PARENT_TAB[state.key]) {
+        const [pLabel, pFile] = COURSE_PARENT_TAB[state.key];
+        items.push([pLabel, withClass(pFile, c.code)]);
+      }
     }
-    extraCrumbs.forEach((ec) => items.push(ec));
-    const plainTitle = String(title).replace(/<[^>]*>/g, '').trim();
+    if (!COURSE_PARENT_TAB[state.key] && !tabEntry) {
+      extraCrumbs.forEach((ec) => items.push(ec));
+    }
+    const plainTitle = String(title)
+      .replace(/<[^>]*>/g, '')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/\s+/g, ' ')
+      .trim();
+    const s = c ? subjectOf(c.subject) : null;
+    const courseFullTitle = c && s ? `${s.name} (${s.code}) — HK${c.term} · ${c.name}` : '';
+    let crumbLabel = plainTitle;
+    if (inCourse && c) {
+      if (state.key === 'course') crumbLabel = `${c.subject} · HK${c.term} · ${c.name}`;
+      else if (tabEntry) crumbLabel = tabEntry[0];
+      else if (COURSE_PARENT_TAB[state.key] && plainTitle === courseFullTitle) crumbLabel = 'Không tìm thấy';
+    }
+    const displayLabel = crumbLabel.length > 68 ? `${crumbLabel.slice(0, 65).trimEnd()}…` : crumbLabel;
     const lis = items.map(([t, h]) => `<li><a href="${h}">${esc(t)}</a></li>`).join('');
-    return `<nav aria-label="Đường dẫn"><ol class="bk-breadcrumb">${lis}<li class="active" aria-current="page">${esc(plainTitle)}</li></ol></nav>`;
+    return `<nav aria-label="Đường dẫn"><ol class="bk-breadcrumb">${lis}<li class="active" aria-current="page" title="${esc(crumbLabel)}">${esc(displayLabel)}</li></ol></nav>`;
   };
 
   const head = (title, sub = '', actions = '', extraCrumbs = []) => {
@@ -689,7 +797,7 @@
       ? `<ul class="list-group list-group-flush">${items.map((i) => `<li class="list-group-item px-0">${i}</li>`).join('')}</ul>`
       : `<p class="text-muted mb-0">${esc(empty)}</p>`;
   const field = (label, control, hint = '') =>
-    `<div class="mb-3 row fitem"><div class="col-md-3 col-form-label d-flex pb-0 pe-md-0"><label class="d-inline word-break">${label}</label></div><div class="col-md-9 felement">${control}${hint ? `<div class="form-text">${hint}</div>` : ''}</div></div>`;
+    `<div class="mb-3 row fitem"><div class="col-md-3 col-form-label d-flex align-items-start pe-md-2"><label class="d-inline word-break">${label}</label></div><div class="col-md-9 felement">${control}${hint ? `<div class="form-text">${hint}</div>` : ''}</div></div>`;
   const backLink = (href, label) => `<div class="mt-2"><a href="${href}">← Quay lại: ${label}</a></div>`;
   const crumb = (href, label) => {
     if (!state.headUsed) { state.back = backLink(href, label); return ''; }
@@ -701,7 +809,7 @@
     return `<div id="${listId}">${arr
       .map(
         (v, idx) =>
-          `<div class="phone-row"><input name="${inputName}" value="${esc(v)}" placeholder="${esc(placeholder)}" style="max-width:460px"${requiredFirst && idx === 0 ? ' required' : ''}>${idx > 0 ? '<button class="btn btn-link btn-sm text-danger" type="button" data-remove-row>Xóa</button>' : ''}</div>`
+          `<div class="phone-row"><input name="${inputName}" value="${esc(v)}" placeholder="${esc(placeholder)}"${requiredFirst && idx === 0 ? ' required' : ''}>${idx > 0 ? '<button class="btn btn-link btn-sm text-danger" type="button" data-remove-row>Xóa</button>' : ''}</div>`
       )
       .join('')}</div><button class="btn btn-secondary btn-sm mt-1" type="button" data-add-row="#${listId}" data-row-name="${inputName}" data-row-ph="${esc(placeholder)}">+ Thêm mục</button>`;
   };
@@ -715,9 +823,6 @@
     return head(
       `${s.name} (${s.code}) — HK${c.term} · ${c.name}`,
       meta([
-        ['Mã môn', code(c.subject)],
-        ['Học kỳ', esc(c.term)],
-        ['Tên lớp', code(c.name)],
         ['Trạng thái', sbadge(c.status)],
         ['Giảng viên', esc(teacherDisplay)],
         ['Sĩ số', sizeDisplay],
@@ -773,13 +878,74 @@
           </div>
           <div class="bk-drawer-group">
             <div class="bk-drawer-group-title">Diễn đàn (${forums.length})</div>
-            ${forums.map((f) => `<a class="bk-drawer-link" href="${withClass('forum.html?f=' + encodeURIComponent(f.code), c.code)}">• ${esc(f.name)}</a>`).join('')}
+            ${forums.length
+              ? forums.map((f) => `<a class="bk-drawer-link" href="${withClass('forum.html?f=' + encodeURIComponent(f.code), c.code)}">• ${esc(f.name)}</a>`).join('')
+              : '<div class="muted px-2">Chưa có diễn đàn</div>'}
           </div>
         </div>
       </aside>`;
   }
 
   function buildNotifications() { return Array.isArray(liveData.notifications) ? liveData.notifications : []; }
+  function notifIdOf(n) { return String(n?.id || `${n?.type || 'n'}:${n?.href || ''}:${n?.title || ''}`); }
+  function getReadNotifs(account) {
+    if (!account) return new Set();
+    try {
+      const parsed = JSON.parse(lsGet(NOTIF_READ_PREFIX + account) || '[]');
+      return new Set(Array.isArray(parsed) ? parsed.map(String) : []);
+    } catch (_) {
+      return new Set();
+    }
+  }
+  function saveReadNotifs(account, set) {
+    if (!account) return;
+    lsSet(NOTIF_READ_PREFIX + account, JSON.stringify(Array.from(set).slice(-200)));
+  }
+  function syncNotificationUi() {
+    const account = CTX.session?.account || '';
+    const notifs = buildNotifications();
+    const readSet = getReadNotifs(account);
+    const unreadCount = notifs.filter((n) => !readSet.has(notifIdOf(n))).length;
+    const badgeEl = $('#notif-badge');
+    if (badgeEl) {
+      badgeEl.textContent = String(unreadCount);
+      badgeEl.classList?.toggle?.('hidden', unreadCount === 0);
+    }
+    const titleEl = $('#notif-head-title');
+    if (titleEl) {
+      titleEl.textContent = unreadCount ? `Thông báo (${unreadCount} chưa đọc)` : 'Thông báo';
+    }
+    const readAllBtn = $('[data-notif-read-all]');
+    if (readAllBtn) {
+      readAllBtn.classList?.toggle?.('hidden', unreadCount === 0);
+    }
+    $$('.notif-row[data-notif-id]').forEach((row) => {
+      const isRead = readSet.has(row.dataset.notifId);
+      row.classList?.toggle?.('is-read', isRead);
+      row.classList?.toggle?.('is-unread', !isRead);
+      const dot = $('.notif-dot', row);
+      if (dot && isRead) dot.remove?.();
+      const markBtn = $('.notif-mark-btn', row);
+      if (markBtn && isRead) markBtn.remove?.();
+    });
+  }
+  function markNotifRead(id) {
+    const account = CTX.session?.account || '';
+    if (!account || !id) return;
+    const set = getReadNotifs(account);
+    if (set.has(String(id))) return;
+    set.add(String(id));
+    saveReadNotifs(account, set);
+    syncNotificationUi();
+  }
+  function markAllNotifsRead() {
+    const account = CTX.session?.account || '';
+    if (!account) return;
+    const set = getReadNotifs(account);
+    buildNotifications().forEach((n) => set.add(notifIdOf(n)));
+    saveReadNotifs(account, set);
+    syncNotificationUi();
+  }
 
   /* ---------- 5. Đăng nhập & Diễn đàn dùng chung ---------- */
   function renderLoginView() { return renderLiveLogin(); }
@@ -2295,11 +2461,11 @@
         <input id="login-pass" type="password" name="pass" autocomplete="current-password" required>
         <button class="btn btn-primary mt-3 w-100" type="submit">Đăng nhập</button>
       </form>
-    </div><p class="alert alert-info mt-3">${
+    </div>${
       liveSchemaKind === 'official'
-        ? 'BK-LMS · Đang kết nối trực tiếp CSDL MySQL chính thức (group_project) của nhóm.'
-        : 'Bản thử TV6 · dữ liệu MySQL thử nghiệm, chưa phải CSDL chính thức của nhóm. Tài khoản thử được ghi trong hướng dẫn chạy local.'
-    }</p></div>`;
+        ? ''
+        : '<p class="alert alert-info mt-3">Bản thử TV6 · dữ liệu MySQL thử nghiệm, chưa phải CSDL chính thức của nhóm. Tài khoản thử được ghi trong hướng dẫn chạy local.</p>'
+    }</div>`;
   }
   function renderLiveProfile() {
     const u = liveSession.user;
@@ -2313,14 +2479,21 @@
         return `<a class="fw-medium" href="${withClass('grades.html', cc)}">${esc(c.subjectName || c.subject)} (${esc(c.subject)} · HK${esc(c.term)} · ${esc(c.name)})</a> <span class="muted">· ${sbadge(c.status)} · Điểm TB: <strong>${fmt(c.average)}</strong></span>`;
       });
       gpaCardHtml = card(
-        `<h2>Kết quả học tập (TV4)</h2>` +
+        `<h2>Kết quả học tập</h2>` +
         `<div class="kv"><span>GPA tích lũy (${gpaInfo.soLopDaCoDiem}/${gpaInfo.tongSoLopThamGia} lớp đã có điểm)</span><strong>${esc(gpaInfo.gpa)} / 10.00</strong></div>` +
         `<div class="mt-3">${list(clsRows, 'Chưa tham gia lớp học phần nào.')}</div>`
       );
     } else {
-      gpaCardHtml = card('<h2>Kết quả học tập (TV4)</h2><p>Chưa tải được dữ liệu GPA từ API bảng điểm.</p>');
+      gpaCardHtml = card('<h2>Kết quả học tập</h2><p class="text-muted mb-0">Chưa có dữ liệu GPA.</p>');
     }
-    return head('Hồ sơ cá nhân', meta([['Tài khoản', code(u.account)], ['MSSV', code(u.code)], ['Email', esc(u.email)]])) +
+    return head('Hồ sơ cá nhân') +
+      `<div class="profile-hero">
+        ${brandImg('profile-avatar-img', u.name || `${u.ho} ${u.ten}`)}
+        <div>
+          <h2 class="h4 mb-1" style="border:0;padding:0">${esc(u.name || `${u.ho} ${u.ten}`)}</h2>
+          <div class="muted">Tài khoản: ${code(u.account)} · MSSV: ${code(u.code)} · ${esc(u.email)}</div>
+        </div>
+      </div>` +
       card(`<form id="form-profile"><div class="form-grid">
         ${field('Họ và tên đệm', `<input name="ho" required value="${esc(u.ho)}">`)}
         ${field('Tên', `<input name="ten" required value="${esc(u.ten)}">`)}
@@ -2331,52 +2504,81 @@
   }
   function renderLiveClasses() {
     const isLect = CTX.role === 'lecturer';
-    const rows = liveData.classes || [];
+    const sortMode = ssGet(SORT_KEY) || 'term';
+    const viewMode = ssGet(VIEW_KEY) || 'card';
+    const rawRows = (liveData.classes || []).map((c) => ({ ...c, code: classKey(c.subject, c.term, c.name) }));
+    const rows = sortClasses(rawRows, sortMode);
     const terms = Array.from(new Set(rows.map((c) => c.term))).sort().reverse();
+    const gridId = isLect ? 'grid-lect-courses' : 'grid-student-courses';
+    const tableId = isLect ? 'tbl-lect-courses' : 'tbl-student-courses';
+    const filterTarget = viewMode === 'card' ? `#${gridId}` : `#${tableId}`;
+
+    const cardsHtml = rows.length
+      ? `<div class="course-grid" id="${gridId}">${rows
+          .map((c, idx) => {
+            const cc = c.code;
+            const subName = c.subjectName || c.subject;
+            const searchStr = `${cc} ${c.subject} ${subName} ${c.name} ${c.teacherName || ''}`.toLowerCase();
+            return `<article class="course-card" data-term="${esc(c.term)}" data-status="${esc(c.status)}" data-search="${esc(searchStr)}">
+              <a class="course-banner pat-${idx % 4}" href="${withClass('course.html', cc)}" style="text-decoration:none">
+                <span class="course-banner-tag">HK ${esc(c.term)} · ${esc(c.name)} · ${esc(c.status)}</span>
+              </a>
+              <div class="course-card-body">
+                <div class="course-card-code">${
+                  isLect
+                    ? `${esc(c.subject)} · Sĩ số: ${c.classCount ?? 0} SV`
+                    : `${esc(c.subject)}${c.teacherName ? ` · ${esc(c.teacherName)}` : ''}`
+                }</div>
+                <a class="course-card-title" href="${withClass('course.html', cc)}">${esc(subName)}</a>
+                <div class="course-card-foot">
+                  ${
+                    isLect
+                      ? `<span class="d-flex gap-2"><a href="${withClass('members.html', cc)}">Thành viên</a><a href="${withClass('submissions.html', cc)}">Chấm điểm</a></span>`
+                      : `<span>Điểm TB: <strong>${fmt(c.average)}</strong></span>`
+                  }
+                  <a href="${withClass('course.html', cc)}">Vào lớp →</a>
+                </div>
+              </div>
+            </article>`;
+          })
+          .join('')}</div>`
+      : `<div class="bk-info-banner">${isLect ? 'Bạn chưa được phân công phụ trách lớp học nào.' : 'Bạn chưa tham gia lớp học nào.'}</div>`;
+
     const heads = isLect
       ? ['Môn học', 'Học kỳ', 'Lớp', 'Sĩ số', 'Trạng thái', 'Thao tác']
       : ['Môn học', 'Học kỳ', 'Lớp', 'Giảng viên', 'Trạng thái', 'Điểm TB', 'Thao tác'];
-    const tableId = isLect ? 'tbl-lect-courses' : 'tbl-student-courses';
+    const listHtml = table(
+      heads,
+      rows.map((c) => {
+        const cc = c.code;
+        const link = isLect
+          ? btn('Vào lớp', 'sm', withClass('course.html', cc)) +
+            ' ' +
+            btn('Thành viên', 'sm', withClass('members.html', cc)) +
+            ' ' +
+            btn('Chấm điểm', 'sm', withClass('submissions.html', cc))
+          : btn('Vào lớp', 'sm', withClass('course.html', cc)) +
+            ' ' +
+            btn('Điểm số', 'sm', withClass('grades.html', cc));
+        return {
+          attrs: ` data-term="${esc(c.term)}" data-status="${esc(c.status)}" data-search="${esc(`${cc} ${c.subject} ${c.subjectName || ''} ${c.name} ${c.teacherName || ''}`.toLowerCase())}"`,
+          cells: isLect
+            ? [`${code(c.subject)} ${esc(c.subjectName || '')}`, esc(c.term), code(c.name), c.classCount ?? 0, sbadge(c.status), link]
+            : [`${code(c.subject)} ${esc(c.subjectName || '')}`, esc(c.term), code(c.name), esc(c.teacherName || '—'), sbadge(c.status), fmt(c.average), link],
+        };
+      }),
+      { id: tableId, empty: isLect ? 'Bạn chưa được phân công phụ trách lớp học nào.' : 'Bạn chưa tham gia lớp học nào.' }
+    );
 
     const mainCard = card(
-      `<h2>${isLect ? 'Tổng quan lớp giảng dạy' : 'Tổng quan khóa học của tôi'} (${rows.length})</h2>` +
+      `<h2>${isLect ? 'Tổng quan lớp giảng dạy' : 'Tổng quan khóa học'} (${rows.length})</h2>` +
         `<div class="filter-bar mb-3">
-          <select data-filter-attr="term" data-filter-target="#${tableId}"><option value="">Tất cả học kỳ</option>${terms.map((t) => `<option value="${esc(t)}">Học kỳ ${esc(t)}</option>`).join('')}</select>
-          <input data-filter-q="#${tableId}" placeholder="Tìm theo mã môn, tên môn, tên lớp...">
+          <select data-filter-attr="term" data-filter-target="${filterTarget}"><option value="">Tất cả học kỳ</option>${terms.map((t) => `<option value="${esc(t)}">Học kỳ ${esc(t)}</option>`).join('')}</select>
+          <input data-filter-q="${filterTarget}" placeholder="Tìm kiếm khóa học...">
+          <select data-sort-mode><option value="term"${sortMode === 'term' ? ' selected' : ''}>Sắp xếp: Học kỳ mới nhất</option><option value="name"${sortMode === 'name' ? ' selected' : ''}>Sắp xếp: Tên môn học</option><option value="code"${sortMode === 'code' ? ' selected' : ''}>Sắp xếp: Mã lớp</option></select>
+          <select data-view-mode><option value="card"${viewMode === 'card' ? ' selected' : ''}>Hiển thị: Thẻ</option><option value="list"${viewMode === 'list' ? ' selected' : ''}>Hiển thị: Bảng</option></select>
         </div>` +
-        table(
-          heads,
-          rows.map((c) => {
-            const cc = classKey(c.subject, c.term, c.name);
-            const link = isLect
-              ? btn('Vào lớp', 'sm', withClass('course.html', cc)) +
-                ' ' +
-                btn('Thành viên', 'sm', withClass('members.html', cc)) +
-                ' ' +
-                btn('Học liệu', 'sm', withClass('materials.html', cc)) +
-                ' ' +
-                btn('Bài tập & Quiz', 'sm', withClass('assignments.html', cc)) +
-                ' ' +
-                btn('Chấm điểm', 'sm', withClass('submissions.html', cc)) +
-                ' ' +
-                btn('Bảng điểm', 'sm', withClass('gradebook.html', cc))
-              : btn('Vào lớp', 'sm', withClass('course.html', cc)) +
-                ' ' +
-                btn('Bài tập & Quiz', 'sm', withClass('quizzes.html', cc)) +
-                ' ' +
-                btn('Diễn đàn', 'sm', withClass('forum.html', cc)) +
-                ' ' +
-                btn('Xem bảng điểm', 'sm', withClass('grades.html', cc));
-            return {
-              attrs: ` data-term="${esc(c.term)}" data-status="${esc(c.status)}" data-search="${esc(`${cc} ${c.subject} ${c.subjectName || ''} ${c.name} ${c.teacherName || ''}`.toLowerCase())}"`,
-              cells: isLect
-                ? [`${code(c.subject)} ${esc(c.subjectName || '')}`, esc(c.term), code(c.name), c.classCount ?? 0, sbadge(c.status), link]
-                : [`${code(c.subject)} ${esc(c.subjectName || '')}`, esc(c.term), code(c.name), esc(c.teacherName || '—'), sbadge(c.status), fmt(c.average), link],
-            };
-          }),
-          { id: tableId, empty: 'Chưa được phân vào lớp nào.' }
-        ) +
-        `<p class="muted mt-2 mb-0">Danh sách đọc trực tiếp từ MySQL (${isLect ? 'Thành viên TV5 · Bài tập TV1 · Bảng điểm TV4' : 'Timeline TV5 · Bảng điểm TV4'}).</p>`
+        (viewMode === 'card' ? cardsHtml : listHtml)
     );
 
     let sideCard = '';
@@ -2397,13 +2599,12 @@
                   </div>`
                 )
                 .join('')
-            : '<p class="text-muted mb-0">Không có bài nộp nào đang chờ chấm điểm.</p>') +
-          '<p class="muted mt-2 mb-0">Thống kê bằng Stored Procedure <code>sp_ThongKeBaiChoCham</code> (GROUP BY + HAVING).</p>'
+            : '<p class="text-muted mb-0">Không có bài nộp nào đang chờ chấm điểm.</p>')
       );
     } else {
       const timeline = liveData.studentTimeline || [];
       sideCard = card(
-        `<h2>Mốc thời gian sắp đến hạn (${timeline.length})</h2>` +
+        `<h2>Mốc thời gian (${timeline.length})</h2>` +
           (timeline.length
             ? timeline
                 .map(
@@ -2416,13 +2617,13 @@
                   </div>`
                 )
                 .join('')
-            : '<p class="text-muted mb-0">Không có bài tập hay quiz nào chưa hoàn thành ở các lớp đang học.</p>')
+            : '<p class="text-muted mb-0">Không có bài tập hay quiz nào sắp đến hạn.</p>')
       );
     }
 
     return (
       head(
-        isLect ? 'Các lớp đang dạy' : 'Các lớp của tôi',
+        isLect ? 'Các lớp đang dạy' : 'Các khoá học của tôi',
         isLect
           ? `Giảng viên ${esc(CTX.session.name)} · Mã GV ${code(CTX.session.code)}`
           : `Sinh viên ${esc(CTX.session.name)} · MSSV ${code(CTX.session.code)}`
@@ -2454,7 +2655,7 @@
     if (items.length || avg !== '—') {
       rows.push({
         attrs: ' class="row-total"',
-        cells: [`Σ Điểm trung bình lớp (THAM_GIA) — ${esc(s.name)} (${esc(c.name)})`, items.length ? `${totalW}%` : '—', '', '', avg, '0–10', avgPct],
+        cells: [`Σ Điểm trung bình môn — ${esc(s.name)} (${esc(c.name)})`, items.length ? `${totalW}%` : '—', '', '', avg, '0–10', avgPct],
       });
     }
     return (
@@ -2464,15 +2665,15 @@
         ${brandImg('profile-avatar-img sm', CTX.session.name)}
         <div>
           <div class="fw-bold" style="color:var(--bk-teal);font-size:1.08rem">${esc(CTX.session.name)}</div>
-          <div class="muted">Báo cáo điểm (TV4) · MSSV ${code(mssv)}</div>
+          <div class="muted">Báo cáo điểm · MSSV ${code(mssv)}</div>
         </div>
       </div>` +
       (report.demoOnly
-        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng BAI_TAP/QUIZ và Function 2.4; hiện chỉ đọc <code>THAM_GIA.DiemTrungBinh</code>. Chạy với bản sao CO2014 để hiển thị đủ điểm thành phần.</p>'
+        ? '<p class="alert alert-warning">Chế độ thử nghiệm hiện chỉ hiển thị điểm trung bình lớp.</p>'
         : '') +
       card(
         table(['Mục điểm', 'Trọng số', 'Trạng thái', 'Thời gian', 'Điểm', 'Khoảng', 'Phần trăm'], rows, { empty: 'Chưa có đầu điểm nào trong lớp này.' }) +
-          '<p class="muted mt-2 mb-0">Điểm trung bình lớp được tính theo trọng số (%) qua Stored Function <code>fn_TinhDiemTrungBinhLop</code> (thang 10, làm tròn 2 chữ số thập phân).</p>'
+          '<p class="muted mt-2 mb-0">Điểm trung bình lớp được tính theo trọng số (%) các bài đã chấm.</p>'
       )
     );
   }
@@ -2485,12 +2686,12 @@
       courseHead() +
       tabs('gradebook') +
       (gb.demoOnly
-        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng BAI_TAP/QUIZ; hiện chỉ đọc danh sách sinh viên và <code>THAM_GIA.DiemTrungBinh</code>.</p>'
+        ? '<p class="alert alert-warning">Chế độ thử nghiệm hiện chỉ hiển thị danh sách sinh viên và điểm trung bình lớp.</p>'
         : '') +
       card(
         `<h2>Bảng điểm lớp ${code(classLabel(c))}</h2>` +
           table(
-            ['MSSV', 'Họ và tên', ...items.map((i) => `${esc(i.tenBaiTap)} (${i.trongSo}%)`), 'Điểm TB (THAM_GIA)', ''],
+            ['MSSV', 'Họ và tên', ...items.map((i) => `${esc(i.tenBaiTap)} (${i.trongSo}%)`), 'Điểm TB', ''],
             students.map((st) => [
               code(st.mssv),
               esc(st.hoTen),
@@ -2514,7 +2715,6 @@
     const avg = report.diemTrungBinh != null ? Number(report.diemTrungBinh).toFixed(2) : '—';
     const totalW = items.reduce((sum, x) => sum + (Number(x.trongSo) || 0), 0);
     const rows = items.map((it) => [
-      code(it.maBaiTap),
       esc(it.tenBaiTap),
       esc(it.loai),
       `${it.trongSo}%`,
@@ -2525,7 +2725,7 @@
     if (items.length || avg !== '—') {
       rows.push({
         attrs: ' class="row-total"',
-        cells: ['', `Σ Điểm trung bình lớp (${classLabel(c)})`, '', items.length ? `${totalW}%` : '—', '', '', avg],
+        cells: [`Σ Điểm trung bình lớp (${classLabel(c)})`, '', items.length ? `${totalW}%` : '—', '', '', avg],
       });
     }
     return (
@@ -2536,9 +2736,9 @@
         [['Bảng điểm', withClass('gradebook.html', c.code)]]
       ) +
       (report.demoOnly
-        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng BAI_TAP/QUIZ; hiện chỉ đọc <code>THAM_GIA.DiemTrungBinh</code>.</p>'
+        ? '<p class="alert alert-warning">Chế độ thử nghiệm hiện chỉ đọc điểm trung bình lớp.</p>'
         : '') +
-      card(table(['Mã', 'Tên bài tập', 'Loại', 'Trọng số', 'Trạng thái', 'Thời gian', 'Điểm'], rows, { empty: 'Chưa có bài tập nào.' }))
+      card(table(['Tên bài tập', 'Loại', 'Trọng số', 'Trạng thái', 'Thời gian', 'Điểm'], rows, { empty: 'Chưa có bài tập nào.' }))
     );
   }
   function fmtDtInput(v) {
@@ -2561,11 +2761,11 @@
       head(
         'Bài tập & Quiz',
         `Tổng trọng số hiện tại của lớp: <strong>${totalW}% / 100%</strong> (còn tối đa <strong>${remainW}%</strong>)` +
-          (c.status === 'Đã kết thúc' ? ' · <span class="text-danger fw-medium">Lớp đã kết thúc (SP 2.1 sẽ chặn thêm/sửa/xóa)</span>' : ''),
+          (c.status === 'Đã kết thúc' ? ' · <span class="text-danger fw-medium">Lớp đã kết thúc — không thể thêm, sửa hoặc xóa bài tập</span>' : ''),
         btn('+ Tạo bài tập / quiz', 'primary', withClass('assignment-form.html', c.code))
       ) +
       (data.demoOnly
-        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng BAI_TAP/QUIZ và SP 2.1. Chạy với bản sao CO2014 để sử dụng đầy đủ CRUD Bài tập (TV1).</p>'
+        ? '<p class="alert alert-warning">Chế độ thử nghiệm chưa hỗ trợ quản lý bài tập và quiz.</p>'
         : '') +
       '<div id="assignments-error" class="alert alert-danger hidden" role="alert"></div>' +
       card(
@@ -2573,8 +2773,8 @@
           <input name="keyword" value="${esc(fKeyword)}" placeholder="Tìm theo tên bài tập...">
           <select name="type">
             <option value="ALL"${fType === 'ALL' ? ' selected' : ''}>Tất cả loại bài</option>
-            <option value="QUIZ"${fType === 'QUIZ' ? ' selected' : ''}>Quiz (QUIZ)</option>
-            <option value="BAI_NOP_FILE"${fType === 'BAI_NOP_FILE' ? ' selected' : ''}>Bài nộp file (BAI_NOP_FILE)</option>
+            <option value="QUIZ"${fType === 'QUIZ' ? ' selected' : ''}>Quiz</option>
+            <option value="BAI_NOP_FILE"${fType === 'BAI_NOP_FILE' ? ' selected' : ''}>Bài nộp file</option>
           </select>
           <select name="sort">
             <option value="HAN_NOP"${fSort === 'HAN_NOP' ? ' selected' : ''}>Sắp xếp: Hạn nộp tăng dần</option>
@@ -2586,32 +2786,30 @@
           ${fKeyword || fType !== 'ALL' || fSort !== 'HAN_NOP' ? `<a class="btn btn-link btn-sm" href="${withClass('assignments.html', c.code)}">Đặt lại</a>` : ''}
         </form>` +
         table(
-          ['Mã', 'Tên bài tập', 'Loại', 'Trọng số (%)', 'Thời gian đăng', 'Hạn nộp', 'Tệp đính kèm / Cấu hình Quiz', 'Thao tác'],
+          ['Tên bài tập', 'Loại', 'Trọng số', 'Thời gian đăng', 'Hạn nộp', 'Tệp đính kèm / Cấu hình Quiz', 'Thao tác'],
           items.map((it) => {
             const isQuiz = it.loaiBaiTap === 'QUIZ';
             const quizMeta = isQuiz
               ? `${it.thoiLuong > 0 ? it.thoiLuong + ' phút' : 'Không giới hạn'}, ${it.soLanLamToiDa} lần, ${String(it.cachTinhDiem || '').toLowerCase()}`
               : '';
-            const attMeta = it.tepDinhKem && it.tepDinhKem.length ? `Tệp: ${it.tepDinhKem.map(esc).join(', ')}` : '';
+            const attMeta = it.tepDinhKem && it.tepDinhKem.length ? `Tệp: ${it.tepDinhKem.map((f) => renderFileBadgeOrLink(c, f)).join(' ')}` : '';
             const gradedBadge = it.daChamDiem ? '<div><span class="badge bg-info text-dark mt-1">Đã có điểm chấm</span></div>' : '';
-            return [
-              code(it.maBaiTap),
+              return [
               `<strong>${esc(it.tenBaiTap)}</strong>${gradedBadge}`,
-              esc(it.loaiLabel || (isQuiz ? 'Quiz' : 'Bài nộp file')),
+              `<span class="text-nowrap">${esc(it.loaiLabel || (isQuiz ? 'Quiz' : 'Bài nộp file'))}</span>`,
               `${it.trongSo}%`,
-              esc(it.thoiGianDang || '—'),
-              esc(it.hanNop || '—'),
+              fmtTableDate(it.thoiGianDang),
+              fmtTableDate(it.hanNop),
               [quizMeta ? esc(quizMeta) : '', attMeta].filter(Boolean).join('<br>') || '—',
-              btn('Chấm', 'sm', withClass('submissions.html?i=' + encodeURIComponent(it.maBaiTap), c.code)) +
-                ' ' +
+              `<div class="table-actions">${
+                btn('Chấm', 'sm', withClass('submissions.html?i=' + encodeURIComponent(it.maBaiTap), c.code)) +
                 btn('Sửa', 'sm', withClass('assignment-form.html?mode=edit&i=' + encodeURIComponent(it.maBaiTap), c.code)) +
-                ' ' +
-                `<button class="btn btn-link btn-sm px-1 text-danger" type="button" data-delete-item="${esc(it.maBaiTap)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-class="${esc(c.code)}">Xóa</button>`,
+                `<button class="btn btn-link btn-sm px-1 text-danger" type="button" data-delete-item="${esc(it.maBaiTap)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-class="${esc(c.code)}">Xóa</button>`
+              }</div>`,
             ];
           }),
           { empty: 'Lớp chưa có bài tập hoặc quiz nào khớp điều kiện.' }
-        ) +
-        '<p class="muted mt-2 mb-0">Dữ liệu bài tập đồng bộ trực tiếp với MySQL qua Stored Procedures (TV1: <code>sp_ThemBaiTap</code>, <code>sp_CapNhatBaiTap</code>, <code>sp_XoaBaiTap</code>; TV2: <code>sp_TimKiemBaiTapTheoLop</code>).</p>'
+        )
       )
     );
   }
@@ -2633,34 +2831,33 @@
     const defaultPosted = nowStr().replace(' ', 'T');
     return (
       head(
-        it ? `Chỉnh sửa bài tập ${it.maBaiTap}` : 'Tạo bài tập / quiz mới',
+        it ? `Chỉnh sửa bài tập: ${esc(it.tenBaiTap)}` : 'Tạo bài tập / quiz mới',
         `Lớp ${code(classLabel(c))} · ${sbadge(c.status)} · Tổng trọng số hiện có: <strong>${totalW}%</strong> (bài này tối đa <strong>${maxAllowedW}%</strong>)`,
         '',
         [['Bài tập & Quiz', withClass('assignments.html', c.code)]]
       ) +
       (data.demoOnly
-        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng BAI_TAP và SP 2.1. Chạy với bản sao CO2014 để lưu vào MySQL.</p>'
+        ? '<p class="alert alert-warning">Chế độ thử nghiệm chưa hỗ trợ lưu bài tập và quiz.</p>'
         : '') +
       card(
         `<div id="assignment-form-error" class="alert alert-danger hidden" role="alert"></div>
         <form id="form-assignment" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-edit-code="${it ? esc(it.maBaiTap) : ''}" data-edit-kind="${it ? esc(it.loaiBaiTap) : ''}">
           <div class="form-grid">
-            ${field('Loại bài tập', `<select name="kind" data-switch${it ? ' disabled' : ''}><option value="file"${isQuiz ? '' : ' selected'}>Bài nộp file (BAI_NOP_FILE)</option><option value="quiz"${isQuiz ? ' selected' : ''}>Quiz (QUIZ)</option></select>`, it ? 'Không được đổi loại (QUIZ ↔ BAI_NOP_FILE) sau khi đã tạo' : 'Chọn phân lớp rời nhau QUIZ hoặc BAI_NOP_FILE')}
-            ${field('Mã bài tập (tự sinh)', `<input value="${it ? esc(it.maBaiTap) : ''}" placeholder="${esc(`${c.subject}_${c.term}_${c.name}_BTnn`)}" disabled>`, 'sp_ThemBaiTap tự sinh theo quy tắc &lt;MaMon&gt;_&lt;HocKy&gt;_&lt;TenLop&gt;_BT&lt;nn&gt;')}
-            <div class="full">${field('Tên bài tập (TenBaiTap)', `<input name="name" required maxlength="255" placeholder="VD: Lab 3 - Tối ưu truy vấn SQL" value="${it ? esc(it.tenBaiTap) : ''}">`)}</div>
-            <div class="full">${field('Mô tả / Đề bài (MoTa)', `<textarea name="desc" rows="4" placeholder="Nhập yêu cầu bài tập hoặc hướng dẫn làm quiz...">${it ? esc(it.moTa || '') : ''}</textarea>`)}</div>
-            ${field('Trọng số % (TrongSo)', `<input type="number" name="weight" min="0.01" max="100" step="any" required value="${it ? esc(it.trongSo) : Math.min(20, maxAllowedW || 20)}">`, `Tổng trọng số các bài khác: ${otherW}% · Còn lại tối đa: ${maxAllowedW}% (Trigger chặn vượt 100%)`)}
-            ${field('Thời gian đăng (ThoiGianDang)', `<input type="datetime-local" name="posted" required value="${it ? fmtDtInput(it.thoiGianDang) : defaultPosted}">`)}
-            ${field('Hạn nộp (HanNop)', `<input type="datetime-local" name="deadline" required value="${it ? fmtDtInput(it.hanNop) : ''}">`, 'Phải diễn ra sau thời gian đăng')}
-            <div class="full">${field('Tệp đính kèm (TEP_BAI_TAP)', multiTextRows('att-list', 'attachment[]', it ? it.tepDinhKem : [], 'VD: CO2013_261_Lab3_Spec.pdf', false), 'Thuộc tính đa trị: có thể đính kèm nhiều tệp hướng dẫn/biểu mẫu')}</div>
-            <div class="full">${field('Chọn thêm tệp từ máy (tùy chọn)', '<input type="file" name="file" multiple>', 'Tên tệp đã chọn sẽ được thêm vào danh sách TEP_BAI_TAP')}</div>
+            ${field('Loại bài tập', `<select name="kind" data-switch${it ? ' disabled' : ''}><option value="file"${isQuiz ? '' : ' selected'}>Bài nộp file</option><option value="quiz"${isQuiz ? ' selected' : ''}>Quiz</option></select>`, it ? 'Không thể đổi loại bài tập sau khi đã tạo' : '')}
+            <div class="full">${field('Tên bài tập', `<input name="name" required maxlength="255" placeholder="VD: Lab 3 - Tối ưu truy vấn SQL" value="${it ? esc(it.tenBaiTap) : ''}">`)}</div>
+            <div class="full">${field('Mô tả / Đề bài', `<textarea name="desc" rows="4" placeholder="Nhập yêu cầu bài tập hoặc hướng dẫn làm quiz...">${it ? esc(it.moTa || '') : ''}</textarea>`)}</div>
+            ${field('Trọng số (%)', `<input type="number" name="weight" min="0.01" max="100" step="any" required value="${it ? esc(it.trongSo) : Math.min(20, maxAllowedW || 20)}">`, `Tổng trọng số các bài khác: ${otherW}% · Còn lại tối đa: ${maxAllowedW}%`)}
+            ${field('Thời gian đăng', `<input type="datetime-local" name="posted" required value="${it ? fmtDtInput(it.thoiGianDang) : defaultPosted}">`)}
+            ${field('Hạn nộp', `<input type="datetime-local" name="deadline" required value="${it ? fmtDtInput(it.hanNop) : ''}">`, 'Phải diễn ra sau thời gian đăng')}
+            <div class="full">${field('Tệp đính kèm', multiTextRows('att-list', 'attachment[]', it ? it.tepDinhKem : [], 'VD: Lab3_Spec.pdf', false), 'Có thể đính kèm nhiều tệp hướng dẫn hoặc biểu mẫu')}</div>
+            <div class="full">${field('Chọn thêm tệp từ máy (tùy chọn)', '<input type="file" name="file" multiple>', 'Tên tệp đã chọn sẽ được thêm vào danh sách đính kèm')}</div>
           </div>
-          <div data-for="file" class="${isQuiz ? 'hidden' : ''}"><p class="muted">Sinh viên nộp nhiều nội dung/tệp bài nộp (NOI_DUNG_BAI_NOP). Trạng thái nộp: Chưa nộp, Đã nộp hoặc Nộp trễ.</p></div>
+          <div data-for="file" class="${isQuiz ? 'hidden' : ''}"><p class="muted">Sinh viên nộp tệp hoặc liên kết bài làm trực tuyến.</p></div>
           <div data-for="quiz" class="${isQuiz ? '' : 'hidden'}">
             <div class="form-grid">
-              ${field('Thời lượng (phút)', `<input type="number" name="duration" min="0" step="1" placeholder="0 hoặc để trống = không giới hạn" value="${isQuiz && it.thoiLuong != null ? esc(it.thoiLuong) : 0}">`, 'ThoiLuong của bảng QUIZ (>= 0; 0 = không giới hạn thời gian)')}
-              ${field('Số lần làm tối đa', `<input type="number" name="maxAttempts" min="1" step="1" required value="${isQuiz && it.soLanLamToiDa != null ? esc(it.soLanLamToiDa) : 1}">`, 'SoLanLamToiDa của bảng QUIZ (>= 1)')}
-              ${field('Cách tính điểm', `<select name="scoring"><option value="Lần cao nhất"${isQuiz && it.cachTinhDiem === 'Lần cao nhất' ? ' selected' : ''}>Lần cao nhất</option><option value="Trung bình"${isQuiz && it.cachTinhDiem === 'Trung bình' ? ' selected' : ''}>Trung bình</option></select>`, 'CachTinhDiem của bảng QUIZ')}
+              ${field('Thời lượng (phút)', `<input type="number" name="duration" min="0" step="1" placeholder="0 = không giới hạn" value="${isQuiz && it.thoiLuong != null ? esc(it.thoiLuong) : 0}">`, 'Nhập 0 nếu không giới hạn thời gian')}
+              ${field('Số lần làm tối đa', `<input type="number" name="maxAttempts" min="1" step="1" required value="${isQuiz && it.soLanLamToiDa != null ? esc(it.soLanLamToiDa) : 1}">`)}
+              ${field('Cách tính điểm', `<select name="scoring"><option value="Lần cao nhất"${isQuiz && it.cachTinhDiem === 'Lần cao nhất' ? ' selected' : ''}>Lần cao nhất</option><option value="Trung bình"${isQuiz && it.cachTinhDiem === 'Trung bình' ? ' selected' : ''}>Trung bình</option></select>`)}
             </div>
           </div>
           <div class="form-actions"><a class="btn" href="${withClass('assignments.html', c.code)}">Hủy</a><button class="btn primary" type="submit">${it ? 'Lưu thay đổi' : 'Tạo bài'}</button></div>
@@ -2677,7 +2874,7 @@
           '<h2>Quản lý hệ thống</h2>' +
             list([
               '<a href="subjects.html">Quản lý Môn học</a>',
-              '<a href="courses.html">Quản lý Lớp học phần (TV5)</a>',
+              '<a href="courses.html">Quản lý Lớp học phần</a>',
               '<a href="users.html">Quản lý Người dùng</a>',
             ])
         )
@@ -2696,7 +2893,7 @@
     return (
       head(
         'Bảng điều khiển quản trị',
-        `<span class="d-inline-flex align-items-center gap-2 mt-1">${brandImg('profile-avatar-img xs', CTX.session.name)}<span>Xin chào, <strong>${esc(CTX.session.name)}</strong> (Mã CB ${code(CTX.session.code)})</span></span>`,
+        `<span class="d-inline-flex align-items-center gap-2 mt-1">${brandImg('profile-avatar-img xs', CTX.session.name)}<span>Xin chào, <strong>${esc(CTX.session.name)}</strong></span></span>`,
         btn('Tạo lớp học', 'primary', 'course-create.html') + btn('Tạo người dùng', 'teal', 'user-create.html')
       ) +
       `<div class="stats-grid">
@@ -2713,13 +2910,13 @@
         card(
           '<h2>Quản lý danh mục & tài khoản</h2>' +
             list([
-              '<a class="fw-medium" href="subjects.html">Quản lý Môn học</a> — tạo, cập nhật môn học và quản trị viên quản lý (QUAN_LY_MON)',
-              '<a class="fw-medium" href="courses.html">Quản lý Lớp học phần (TV5)</a> — thống kê theo sĩ số tối thiểu (SP2 <code>HAVING</code>), tạo/sửa/xóa lớp và đồng bộ <code>LOP_HOC.SiSo</code>',
+              '<a class="fw-medium" href="subjects.html">Quản lý Môn học</a> — tạo, cập nhật môn học và phân công quản trị viên phụ trách',
+              '<a class="fw-medium" href="courses.html">Quản lý Lớp học phần</a> — theo dõi sĩ số, thống kê và quản lý lớp học',
               '<a class="fw-medium" href="users.html">Quản lý Người dùng</a> — quản lý Quản trị viên, Giảng viên và Sinh viên',
             ])
         ) +
         card(
-          `<h2>Thống kê lớp học phần nổi bật (SP2)</h2>` +
+          `<h2>Thống kê lớp học phần nổi bật</h2>` +
             table(['Mã môn', 'HK', 'Lớp', 'Môn học', 'Giảng viên', 'Sĩ số', 'Điểm TB', 'Trạng thái'], topRows, {
               empty: 'Chưa có lớp học phần nào.',
             }) +
@@ -2741,8 +2938,8 @@
 
     return (
       head(
-        'Quản lý Lớp học phần & Thống kê Sĩ số (TV5)',
-        'Thực thể yếu LOP_HOC xác định bởi (MaMon, HocKy, TenLop). Danh sách truy vấn trực tiếp qua Stored Procedure <code>sp_ThongKeLopHocTheoSiSo</code> (GROUP BY + HAVING).',
+        'Quản lý Lớp học phần',
+        'Theo dõi danh sách lớp học, giảng viên phụ trách, sĩ số và điểm trung bình theo học kỳ.',
         btn('+ Tạo lớp học', 'primary', 'course-create.html')
       ) +
       '<div id="courses-error" class="alert alert-danger hidden" role="alert"></div>' +
@@ -2758,12 +2955,12 @@
             <option value="Đang học"${fStatus === 'Đang học' ? ' selected' : ''}>Đang học</option>
             <option value="Đã kết thúc"${fStatus === 'Đã kết thúc' ? ' selected' : ''}>Đã kết thúc</option>
           </select>
-          <input type="number" name="minSiSo" min="0" step="1" value="${esc(fMinSiSo)}" placeholder="Sĩ số tối thiểu (HAVING)" title="Ngưỡng sĩ số tối thiểu gọi tham số p_MinSiSo trong mệnh đề HAVING" style="max-width:210px">
-          <button class="btn btn-primary btn-sm" type="submit">Lọc (SP2)</button>
+          <input type="number" name="minSiSo" min="0" step="1" value="${esc(fMinSiSo)}" placeholder="Sĩ số tối thiểu" title="Lọc các lớp có sĩ số tối thiểu" style="max-width:180px">
+          <button class="btn btn-primary btn-sm" type="submit">Lọc</button>
           ${hasFilter ? '<a class="btn btn-link btn-sm" href="courses.html">Đặt lại</a>' : ''}
         </form>` +
         table(
-          ['Mã môn', 'Học kỳ', 'Tên lớp', 'Môn học', 'Giảng viên phụ trách', 'Sĩ số (SiSo)', 'Điểm TB lớp', 'Trạng thái', 'Thao tác'],
+          ['Mã môn', 'Học kỳ', 'Tên lớp', 'Môn học', 'Giảng viên phụ trách', 'Sĩ số', 'Điểm TB', 'Trạng thái', 'Thao tác'],
           rows.map((c) => {
             const editQs = new URLSearchParams({ c: c.code, subject: c.subject, term: c.term, name: c.name }).toString();
             return [
@@ -2775,14 +2972,14 @@
               `<strong>${c.classCount}</strong>`,
               fmt(c.avgScore),
               sbadge(c.status),
-              btn('Sửa', 'sm', 'course-edit.html?' + editQs) +
-                ' ' +
-                `<button class="btn btn-link btn-sm px-1 text-danger" type="button" data-delete-course="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}">Xóa</button>`,
+              `<div class="table-actions">${
+                btn('Sửa', 'sm', 'course-edit.html?' + editQs) +
+                `<button class="btn btn-link btn-sm px-1 text-danger" type="button" data-delete-course="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}">Xóa</button>`
+              }</div>`,
             ];
           }),
           { id: 'tbl-admin-courses', empty: 'Không tìm thấy lớp học phần nào khớp điều kiện lọc.' }
-        ) +
-        '<p class="muted mt-2 mb-0">Bộ lọc sĩ số tối thiểu truyền tham số <code>p_MinSiSo</code> vào <code>HAVING COUNT(THAM_GIA.MSSV_2) &gt;= p_MinSiSo</code> của <code>sp_ThongKeLopHocTheoSiSo</code>. Cột <code>LOP_HOC.SiSo</code> tự động cập nhật bởi bộ trigger <code>trg_tham_gia_siso_*</code>.</p>'
+        )
       )
     );
   }
@@ -2793,7 +2990,7 @@
     return (
       head(
         'Tạo lớp học phần mới',
-        'LOP_HOC là thực thể yếu của MON_HOC — khóa chính phức hợp (MaMon, HocKy, TenLop). Tự tạo FORUM mặc định và kích hoạt trigger cập nhật SiSo.',
+        'Nhập thông tin lớp học phần, chọn giảng viên phụ trách và danh sách sinh viên tham gia.',
         '',
         [['Lớp học', 'courses.html']]
       ) +
@@ -2803,19 +3000,18 @@
           <div id="step-1">
             <h2>Bước 1 / 2: Thông tin lớp học</h2>
             <div class="form-grid">
-              <div class="full">${field('Môn học (MaMon)', `<select name="subject" required>${DB.subjects.map((s) => `<option value="${esc(s.code)}">${esc(s.code)} - ${esc(s.name)}</option>`).join('')}</select>`)}</div>
-              ${field('Học kỳ (HocKy)', '<input name="term" value="261" placeholder="VD: 261" pattern="[A-Za-z0-9_-]{1,20}" required>', 'VD: 261 (HK1 năm học 2026–2027)')}
-              ${field('Tên lớp (TenLop)', '<input name="name" placeholder="VD: A03" pattern="[A-Za-z0-9_-]{1,50}" required>', 'Duy nhất trong cùng (Môn học, Học kỳ)')}
-              ${field('Khóa định danh lớp', '<input name="codePreview" placeholder="VD: CO2013_261_A03" disabled>', 'Xác định bởi bộ 3 (MaMon, HocKy, TenLop)')}
-              ${field('Trạng thái (TrangThai)', '<select name="status"><option value="Đang học" selected>Đang học</option><option value="Đã kết thúc">Đã kết thúc</option></select>')}
+              <div class="full">${field('Môn học', `<select name="subject" required>${DB.subjects.map((s) => `<option value="${esc(s.code)}">${esc(s.code)} - ${esc(s.name)}</option>`).join('')}</select>`)}</div>
+              ${field('Học kỳ', '<input name="term" value="261" placeholder="VD: 261" pattern="[A-Za-z0-9_-]{1,20}" required>', 'VD: 261 (HK1 năm học 2026–2027)')}
+              ${field('Tên lớp', '<input name="name" placeholder="VD: A03" pattern="[A-Za-z0-9_-]{1,50}" required>', 'Duy nhất trong cùng (Môn học, Học kỳ)')}
+              ${field('Trạng thái', '<select name="status"><option value="Đang học" selected>Đang học</option><option value="Đã kết thúc">Đã kết thúc</option></select>')}
             </div>
             <div class="form-actions"><a class="btn" href="courses.html">Hủy</a><button class="btn primary" type="button" data-course-next>Tiếp theo →</button></div>
           </div>
           <div id="step-2" class="hidden">
             <h2>Bước 2 / 2: Giảng viên phụ trách & Sinh viên tham gia</h2>
             <div class="form-grid">
-              ${field('Giảng viên phụ trách', `<select name="teacherCode" required>${lecturers.map((u) => `<option value="${esc(u.code)}">${esc(u.code)} - ${esc(fullName(u))}</option>`).join('')}</select>`, 'Quan hệ phụ trách (1:N): mỗi lớp có đúng một giảng viên')}
-              ${field('Sinh viên tham gia (THAM_GIA)', `<select name="studentCodes" multiple size="6">${students.map((u) => `<option value="${esc(u.code)}">${esc(u.code)} - ${esc(fullName(u))} (${esc(u.status)})</option>`).join('')}</select>`, 'Giữ Ctrl để chọn nhiều sinh viên; Trigger trg_tham_gia_siso_ins sẽ tự cập nhật LOP_HOC.SiSo')}
+              ${field('Giảng viên phụ trách', `<select name="teacherCode" required>${lecturers.map((u) => `<option value="${esc(u.code)}">${esc(u.code)} - ${esc(fullName(u))}</option>`).join('')}</select>`)}
+              ${field('Sinh viên tham gia', `<select name="studentCodes" multiple size="6">${students.map((u) => `<option value="${esc(u.code)}">${esc(u.code)} - ${esc(fullName(u))} (${esc(u.status)})</option>`).join('')}</select>`, 'Giữ Ctrl để chọn nhiều sinh viên')}
             </div>
             <div class="form-actions">
               <button class="btn" type="button" data-show="#step-1" data-hide="#step-2">← Quay lại</button>
@@ -2842,10 +3038,8 @@
       head(
         `Chỉnh sửa lớp ${c.subject} · HK${c.term} · ${c.name}`,
         meta([
-          ['Mã môn', code(c.subject)],
-          ['Học kỳ', esc(c.term)],
-          ['Tên lớp', code(c.name)],
-          ['Sĩ số (LOP_HOC.SiSo)', c.classCount ?? enrolledSet.size],
+          ['Môn học', esc(c.subjectName || c.subject)],
+          ['Sĩ số hiện tại', c.classCount ?? enrolledSet.size],
         ]),
         '',
         [['Lớp học', 'courses.html']]
@@ -2853,12 +3047,12 @@
       '<div id="course-form-error" class="alert alert-danger hidden" role="alert"></div>' +
       card(
         `<form id="form-course-edit" data-code="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}">
-          ${field('Môn học (MaMon)', `<input value="${esc(c.subject)} - ${esc(c.subjectName || c.subject)}" disabled>`, 'Thuộc khóa chính phức hợp (MaMon, HocKy, TenLop)')}
-          ${field('Học kỳ (HocKy)', `<input value="${esc(c.term)}" disabled>`)}
-          ${field('Tên lớp (TenLop)', `<input value="${esc(c.name)}" disabled>`)}
-          ${field('Trạng thái (TrangThai)', `<select name="status"><option value="Đang học"${c.status === 'Đang học' ? ' selected' : ''}>Đang học</option><option value="Đã kết thúc"${c.status === 'Đã kết thúc' ? ' selected' : ''}>Đã kết thúc</option></select>`)}
+          ${field('Môn học', `<input value="${esc(c.subject)} - ${esc(c.subjectName || c.subject)}" disabled>`)}
+          ${field('Học kỳ', `<input value="${esc(c.term)}" disabled>`)}
+          ${field('Tên lớp', `<input value="${esc(c.name)}" disabled>`)}
+          ${field('Trạng thái', `<select name="status"><option value="Đang học"${c.status === 'Đang học' ? ' selected' : ''}>Đang học</option><option value="Đã kết thúc"${c.status === 'Đã kết thúc' ? ' selected' : ''}>Đã kết thúc</option></select>`)}
           ${field('Giảng viên phụ trách', `<select name="teacherCode" required>${lecturers.map((u) => `<option value="${esc(u.code)}"${u.code === c.teacherCode ? ' selected' : ''}>${esc(u.code)} - ${esc(fullName(u))}</option>`).join('')}</select>`)}
-          ${field('Sinh viên tham gia (THAM_GIA)', `<select name="studentCodes" multiple size="6">${students.map((u) => `<option value="${esc(u.code)}"${enrolledSet.has(u.code) ? ' selected' : ''}>${esc(u.code)} - ${esc(fullName(u))} (${esc(u.status)})</option>`).join('')}</select>`, 'Giữ Ctrl để thêm hoặc gỡ sinh viên; Trigger trg_tham_gia_siso_ins/del sẽ tự đồng bộ SiSo')}
+          ${field('Sinh viên tham gia', `<select name="studentCodes" multiple size="6">${students.map((u) => `<option value="${esc(u.code)}"${enrolledSet.has(u.code) ? ' selected' : ''}>${esc(u.code)} - ${esc(fullName(u))} (${esc(u.status)})</option>`).join('')}</select>`, 'Giữ Ctrl để thêm hoặc gỡ sinh viên')}
           <div class="form-actions"><a class="btn" href="courses.html">Hủy</a><button class="btn primary" type="submit">Lưu thay đổi</button></div>
         </form>`
       )
@@ -2875,7 +3069,7 @@
       card(
         `<h2>Danh sách sinh viên tham gia (${members.length})</h2>` +
           table(
-            ['MSSV', 'Họ và tên', 'Email', 'Số điện thoại', 'Trạng thái', 'Điểm TB lớp', ''],
+            ['MSSV', 'Họ và tên', 'Email', 'Số điện thoại', 'Trạng thái', 'Điểm TB', ''],
             members.map((m) => [
               code(m.mssv),
               esc(m.hoTen),
@@ -2886,8 +3080,7 @@
               btn('Xem điểm', 'sm', withClass('grade-detail.html?s=' + encodeURIComponent(m.mssv), c.code)),
             ]),
             { empty: 'Lớp học phần chưa có sinh viên tham gia.' }
-          ) +
-          '<p class="muted mt-2 mb-0">Danh sách thành viên đọc trực tiếp từ <code>THAM_GIA</code> kết nối <code>SINH_VIEN</code>, <code>NGUOI_DUNG</code>, <code>SO_DIEN_THOAI</code> (TV5).</p>'
+          )
       )
     );
   }
@@ -2909,11 +3102,11 @@
     const statusCellClass = done ? 'cell-ok' : 'cell-warn';
     const timeCellClass = sub.trangThaiNop === 'Nộp trễ' ? 'cell-late' : '';
     const attHtml = a.tepDinhKem && a.tepDinhKem.length
-      ? `<div class="mt-2"><strong>Tệp đính kèm đề bài (TEP_BAI_TAP):</strong> ${a.tepDinhKem.map((f) => `<span class="badge bg-light text-dark border me-1">${esc(f)}</span>`).join('')}</div>`
+      ? `<div class="mt-2 d-flex flex-wrap align-items-center gap-1"><strong>Tệp đính kèm đề bài:</strong> ${a.tepDinhKem.map((f) => renderFileBadgeOrLink(c, f)).join(' ')}</div>`
       : '';
 
     return (
-      head(`${actIcon('assign')} ${esc(a.tenBaiTap)}`, `Lớp ${code(classLabel(c))} · ${sbadge(c.status)}`, '', [['Bảng điểm', withClass('grades.html', c.code)]]) +
+      head(`${actIcon('assign')} ${esc(a.tenBaiTap)}`, `Lớp ${code(classLabel(c))} · ${sbadge(c.status)}`, '', [['Bài tập & Quiz', withClass('quizzes.html', c.code)]]) +
       '<div id="submit-error" class="alert alert-danger hidden" role="alert"></div>' +
       `<div class="bk-info-box">
         <div class="bk-dates">
@@ -2927,29 +3120,28 @@
       `<div class="actions mb-3">
         ${isActive
           ? `<button class="btn btn-primary" type="button" data-show="#submit-form-card">${done ? 'Sửa bài làm' : 'Thêm bài nộp'}</button>`
-          : '<button class="btn btn-secondary" type="button" data-show="#submit-form-card">Lớp đã kết thúc (Thử nộp để kiểm tra Trigger)</button>'}
+          : '<span class="badge bg-secondary">Lớp đã kết thúc — không thể nộp hoặc chỉnh sửa</span>'}
         ${done && !graded && isActive
           ? `<button class="btn btn-danger" type="button" data-remove-submission="${esc(a.maBaiTap)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-class="${esc(c.code)}">Loại bỏ bài nộp</button>`
           : ''}
-        ${btn('Xem bảng điểm lớp', '', withClass('grades.html', c.code))}
+        ${btn('Xem điểm của tôi', '', withClass('grades.html', c.code))}
       </div>` +
-      `<h2 class="h3 mb-2" style="color:var(--bk-cobalt)">Trạng thái bài nộp (NOP_BAI)</h2>
+      `<h2 class="h3 mb-2" style="color:var(--bk-cobalt)">Trạng thái bài nộp</h2>
       <table class="bk-status-table mb-4">
         <tbody>
-          <tr><th>Mã bài tập</th><td>${code(a.maBaiTap)} · Trọng số ${a.trongSo}%</td></tr>
           <tr><th>Trạng thái nộp</th><td class="${statusCellClass}">${esc(sub.trangThaiNop)}</td></tr>
           <tr><th>Trạng thái chấm điểm</th><td class="${graded ? 'cell-ok' : ''}">${graded ? `Đã chấm điểm (${fmt(sub.diemSo)} / 10.00)` : 'Chưa chấm điểm'}</td></tr>
           <tr><th>Tình trạng hạn nộp</th><td class="${timeCellClass}">${sub.trangThaiNop === 'Nộp trễ' ? 'Bài tập đã nộp muộn sau Hạn nộp' : done ? 'Đã nộp đúng hạn' : `Hạn nộp: ${esc(a.hanNop)}`}</td></tr>
           <tr><th>Thời gian nộp</th><td>${esc(sub.thoiGianNop ?? '—')}</td></tr>
-          <tr><th>Nội dung bài nộp (NOI_DUNG_BAI_NOP)</th><td>${sub.contents.length ? sub.contents.map(esc).join('<br>') : '—'}</td></tr>
+          <tr><th>Nội dung bài nộp</th><td>${sub.contents.length ? sub.contents.map((x) => renderFileBadgeOrLink(c, x)).join('<br>') : '—'}</td></tr>
         </tbody>
       </table>` +
-      `<section class="card${done && isActive ? ' hidden' : ''}" id="submit-form-card"><div class="card-body">
-        <h2>${done ? 'Cập nhật bài nộp' : 'Nộp bài tập file'}</h2>
+      `<section class="card${done || !isActive ? ' hidden' : ''}" id="submit-form-card"><div class="card-body">
+        <h2>${done ? 'Cập nhật bài nộp' : 'Nộp bài tập'}</h2>
         <form id="form-file-submit" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-item="${esc(a.maBaiTap)}">
-          ${field('Nội dung bài nộp (đa trị)', multiTextRows('sub-content-list', 'subContent[]', sub.contents, 'VD: 240305_BTL2_Report.pdf hoặc liên kết bài nộp', false), 'Lưu nhiều mục vào bảng NOI_DUNG_BAI_NOP (Trigger trg_nop_bai_hop_le kiểm tra hợp lệ)')}
-          ${field('Chọn tệp từ máy (tùy chọn)', '<input type="file" name="file" multiple>', 'Tên tệp đã chọn sẽ được thêm vào danh sách NOI_DUNG_BAI_NOP')}
-          <p class="muted">Lưu ý: nộp sau Hạn nộp (${esc(a.hanNop)}) sẽ tự động ghi nhận trạng thái "Nộp trễ".</p>
+          ${field('Nội dung / liên kết bài nộp', multiTextRows('sub-content-list', 'subContent[]', sub.contents, 'VD: BaoCao_BTL2.pdf hoặc liên kết bài nộp', false))}
+          ${field('Chọn tệp từ máy (tùy chọn)', '<input type="file" name="file" multiple>', 'Tên tệp đã chọn sẽ được thêm vào danh sách bài nộp')}
+          <p class="muted">Lưu ý: nộp sau hạn nộp (${esc(a.hanNop)}) sẽ ghi nhận trạng thái "Nộp trễ".</p>
           <div class="form-actions">
             ${done ? '<button class="btn" type="button" data-hide="#submit-form-card">Hủy</button>' : ''}
             <button class="btn primary" type="submit">${done ? 'Lưu thay đổi' : 'Nộp bài'}</button>
@@ -2965,19 +3157,19 @@
     const a = data.assignment;
     const sub = data.submission;
     if (!a || !sub) {
-      return courseHead() + card('<p class="empty-state">Không tìm thấy thông tin bài nộp.</p>' + btn('Về bảng điểm', 'primary', withClass('grades.html', c.code)));
+      return courseHead() + card('<p class="empty-state">Không tìm thấy thông tin bài nộp.</p>' + btn('Về Bài tập & Quiz', 'primary', withClass('quizzes.html', c.code)));
     }
     return (
-      head(`${actIcon('assign')} Nộp bài thành công`, esc(a.tenBaiTap), '', [['Bảng điểm', withClass('grades.html', c.code)]]) +
-      `<div class="alert alert-success" role="status">Bài nộp của bạn đã được lưu trực tiếp vào MySQL (<code>NOP_BAI</code> &amp; <code>NOI_DUNG_BAI_NOP</code>) và đồng bộ tới giảng viên phụ trách.</div>` +
+      head(`${actIcon('assign')} Nộp bài thành công`, esc(a.tenBaiTap), '', [['Bài tập & Quiz', withClass('quizzes.html', c.code)]]) +
+      `<div class="alert alert-success" role="status">Bài nộp của bạn đã được ghi nhận và gửi tới giảng viên phụ trách.</div>` +
       `<table class="bk-status-table mb-3"><tbody>
-        <tr><th>Mã bài tập</th><td>${code(a.maBaiTap)}</td></tr>
+        <tr><th>Bài tập</th><td>${esc(a.tenBaiTap)}</td></tr>
         <tr><th>Trạng thái nộp</th><td class="${sub.trangThaiNop === 'Nộp trễ' ? 'cell-late' : 'cell-ok'}">${esc(sub.trangThaiNop)}</td></tr>
         <tr><th>Thời gian nộp</th><td>${esc(sub.thoiGianNop ?? '—')}</td></tr>
-        <tr><th>Nội dung bài nộp</th><td>${sub.contents.length ? sub.contents.map(esc).join('<br>') : '—'}</td></tr>
+        <tr><th>Nội dung bài nộp</th><td>${sub.contents.length ? sub.contents.map((x) => renderFileBadgeOrLink(c, x)).join('<br>') : '—'}</td></tr>
         <tr><th>Hạn nộp</th><td>${esc(a.hanNop)}</td></tr>
       </tbody></table>` +
-      `<div class="actions">${btn('Xem trạng thái bài nộp', 'primary', withClass('submit.html?i=' + encodeURIComponent(a.maBaiTap), c.code))}${btn('Về bảng điểm lớp', '', withClass('grades.html', c.code))}</div>`
+      `<div class="actions">${btn('Xem trạng thái bài nộp', 'primary', withClass('submit.html?i=' + encodeURIComponent(a.maBaiTap), c.code))}${btn('Về danh sách bài tập', '', withClass('quizzes.html', c.code))}</div>`
     );
   }
 
@@ -2985,7 +3177,7 @@
     const c = cur();
     const data = liveData.quizAttemptsData || { quiz: null, attempts: [], diemCuoi: null, attemptsLeft: 0, demoOnly: false };
     if (data.demoOnly) {
-      return courseHead() + tabs('quizzes') + card('<p class="alert alert-warning mb-0">Chế độ <code>lms_tv6_demo</code> chưa có bảng QUIZ / LAM_QUIZ và Function 2.4. Chạy với bản sao CO2014 để làm Quiz (TV3).</p>');
+      return courseHead() + tabs('quizzes') + card('<p class="alert alert-warning mb-0">Chế độ thử nghiệm chưa hỗ trợ làm bài Quiz.</p>');
     }
     const q = data.quiz;
     if (!q) {
@@ -2996,17 +3188,17 @@
     const isActive = c.status === 'Đang học';
     const justDone = qp('done') === '1';
     const attHtml = q.tepDinhKem && q.tepDinhKem.length
-      ? `<div class="mt-2"><strong>Tệp đính kèm đề bài:</strong> ${q.tepDinhKem.map((f) => `<span class="badge bg-light text-dark border me-1">${esc(f)}</span>`).join('')}</div>`
+      ? `<div class="mt-2 d-flex flex-wrap align-items-center gap-1"><strong>Tệp đính kèm đề bài:</strong> ${q.tepDinhKem.map((f) => renderFileBadgeOrLink(c, f)).join(' ')}</div>`
       : '';
 
     return (
       head(
         `${actIcon('quiz')} ${esc(q.tenBaiTap)}`,
-        meta([['Mã bài tập', code(q.maBaiTap)], ['Trọng số', `${q.trongSo}%`], ['Thời gian đăng', esc(q.thoiGianDang)], ['Hạn nộp', esc(q.hanNop)]]),
+        `Lớp ${code(classLabel(c))} · ${sbadge(c.status)}`,
         '',
-        [['Bảng điểm', withClass('grades.html', c.code)]]
+        [['Bài tập & Quiz', withClass('quizzes.html', c.code)]]
       ) +
-      (justDone ? `<div class="alert alert-success" role="status">Đã lưu lượt làm bài vào MySQL (<code>LAM_QUIZ</code>)! Điểm tổng hợp từ <code>fn_TinhDiemCuoiQuiz</code>: <strong>${fmt(data.diemCuoi)} / 10.00</strong>.</div>` : '') +
+      (justDone ? `<div class="alert alert-success" role="status">Đã hoàn thành lượt làm bài! Điểm tổng hợp hiện tại: <strong>${fmt(data.diemCuoi)} / 10.00</strong>.</div>` : '') +
       `<div class="bk-info-box">
         <div class="bk-dates">
           <div><strong>Thời gian đăng:</strong> ${esc(q.thoiGianDang)}</div>
@@ -3018,21 +3210,21 @@
         <div class="muted mt-2">
           • Thời lượng: <strong>${q.thoiLuong > 0 ? q.thoiLuong + ' phút' : 'Không giới hạn'}</strong><br>
           • Số lần làm tối đa: <strong>${q.soLanLamToiDa}</strong> (đã làm ${attempts.length} lần, còn ${attemptsLeft} lần)<br>
-          • Cách tính điểm (<code>fn_TinhDiemCuoiQuiz</code>): <strong>${esc(q.cachTinhDiem)}</strong>
+          • Cách tính điểm: <strong>${esc(q.cachTinhDiem)}</strong>
         </div>
       </div>` +
       `<div class="actions mb-3">${
         attemptsLeft > 0 && isActive
           ? btn(attempts.length > 0 ? 'Làm lại bài kiểm tra' : 'Bắt đầu làm bài', 'primary', withClass('quiz.html?i=' + encodeURIComponent(q.maBaiTap), c.code))
-          : btn(!isActive ? 'Lớp đã kết thúc (Thử làm để kiểm tra Trigger)' : 'Đã hết lượt (Thử làm để kiểm tra Trigger)', '', withClass('quiz.html?i=' + encodeURIComponent(q.maBaiTap), c.code))
-      }${btn('Xem bảng điểm lớp', '', withClass('grades.html', c.code))}</div>` +
+          : `<span class="badge ${!isActive ? 'bg-secondary' : 'bg-warning text-dark'}">${!isActive ? 'Lớp đã kết thúc' : 'Đã hết lượt làm bài'}</span>`
+      }${btn('Xem điểm của tôi', '', withClass('grades.html', c.code))}</div>` +
       card(
-        `<h2>Lịch sử các lần làm bài (LAM_QUIZ)</h2>` +
+        `<h2>Lịch sử các lần làm bài</h2>` +
           (attempts.length
             ? table(
                 ['Lần làm thứ', 'Thời gian bắt đầu', 'Nội dung bài làm', 'Điểm số'],
                 attempts.map((a) => [a.lanLamThu, esc(a.thoiGianBatDau), esc(a.noiDungBaiLam), fmt(a.diemSo)])
-              ) + `<div class="mt-2"><strong>Điểm tổng hợp từ <code>fn_TinhDiemCuoiQuiz</code> (${esc(q.cachTinhDiem)}): ${fmt(data.diemCuoi)} / 10.00</strong></div>`
+              ) + `<div class="mt-2"><strong>Điểm tổng hợp (${esc(q.cachTinhDiem)}): ${fmt(data.diemCuoi)} / 10.00</strong></div>`
             : '<p class="text-muted mb-0">Bạn chưa thực hiện lần làm bài nào cho quiz này.</p>')
       )
     );
@@ -3042,7 +3234,7 @@
     const c = cur();
     const data = liveData.quizAttemptsData || { quiz: null, attempts: [], attemptsLeft: 0, demoOnly: false };
     if (data.demoOnly) {
-      return courseHead() + card('<p class="alert alert-warning mb-0">Chế độ <code>lms_tv6_demo</code> chưa có bảng QUIZ / LAM_QUIZ.</p>');
+      return courseHead() + card('<p class="alert alert-warning mb-0">Chế độ thử nghiệm chưa hỗ trợ làm bài Quiz.</p>');
     }
     const q = data.quiz;
     if (!q) {
@@ -3056,24 +3248,24 @@
     return (
       head(
         `${actIcon('quiz')} ${esc(q.tenBaiTap)}`,
-        meta([['Mã bài tập', code(q.maBaiTap)], ['Lần làm tiếp theo', attempts.length + 1], ['Giới hạn', `${attempts.length} / ${q.soLanLamToiDa}`], ['Hạn nộp', esc(q.hanNop)]]),
+        meta([['Lần làm thứ', attempts.length + 1], ['Giới hạn', `${attempts.length} / ${q.soLanLamToiDa}`], ['Hạn nộp', esc(q.hanNop)]]),
         '',
         [['Chi tiết quiz', withClass('quiz-intro.html?i=' + encodeURIComponent(q.maBaiTap), c.code)]]
       ) +
       '<div id="quiz-error" class="alert alert-danger hidden" role="alert"></div>' +
       (attemptsLeft <= 0 || !isActive
-        ? `<div class="alert alert-warning" role="alert">${!isActive ? 'Lớp học phần đã kết thúc.' : `Bạn đã đạt số lần làm tối đa (${q.soLanLamToiDa} lần).`} Khi bấm nộp bài, Trigger MySQL <code>trg_lam_quiz_max_attempts</code> sẽ chặn và trả lỗi <code>SIGNAL SQLSTATE 45000</code>.</div>`
+        ? `<div class="alert alert-warning" role="alert">${!isActive ? 'Lớp học phần đã kết thúc.' : `Bạn đã đạt số lần làm tối đa (${q.soLanLamToiDa} lần).`} Hệ thống sẽ không tiếp nhận thêm lượt làm mới.</div>`
         : '') +
       (q.thoiLuong > 0
         ? card(`<h2>Thời gian còn lại</h2><span class="timer" data-countdown data-seconds="${q.thoiLuong * 60}" data-auto-submit="#form-quiz-submit">${String(q.thoiLuong).padStart(2, '0')}:00</span>`)
-        : card('<h2>Thời gian</h2><p class="mb-0">Không giới hạn thời lượng (<code>ThoiLuong = 0</code>)</p>')) +
+        : card('<h2>Thời gian</h2><p class="mb-0">Không giới hạn thời gian</p>')) +
       card(
-        `<h2>Đề bài Quiz (MoTa)</h2><p style="white-space:pre-wrap" class="mb-0">${esc(q.moTa)}</p>` +
-          (q.tepDinhKem && q.tepDinhKem.length ? `<div class="mt-2 muted">Tệp đính kèm: ${q.tepDinhKem.map(esc).join(', ')}</div>` : '')
+        `<h2>Đề bài Quiz</h2><p style="white-space:pre-wrap" class="mb-0">${esc(q.moTa)}</p>` +
+          (q.tepDinhKem && q.tepDinhKem.length ? `<div class="mt-2 d-flex flex-wrap align-items-center gap-1 muted"><strong>Tệp đính kèm:</strong> ${q.tepDinhKem.map((f) => renderFileBadgeOrLink(c, f)).join(' ')}</div>` : '')
       ) +
       card(
         `<form id="form-quiz-submit" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-item="${esc(q.maBaiTap)}">
-          <h2>Bài làm của bạn (LAM_QUIZ)</h2>
+          <h2>Bài làm của bạn</h2>
           <input type="hidden" name="startedAt" value="${esc(startedAt)}">
           ${field('Nội dung bài làm', '<textarea name="answer" rows="5" required placeholder="Nhập câu trả lời của bạn (VD: 1A-2C-3B-4D)..."></textarea>')}
           <div class="form-actions"><a class="btn" href="${withClass('quiz-intro.html?i=' + encodeURIComponent(q.maBaiTap), c.code)}">Hủy</a><button class="btn primary" type="submit">Kết thúc &amp; Nộp bài</button></div>
@@ -3086,7 +3278,7 @@
     const c = cur();
     const data = liveData.gradingData || { items: [], selected: null, rows: [], demoOnly: false };
     if (data.demoOnly) {
-      return courseHead() + tabs('submissions') + card('<p class="alert alert-warning mb-0">Chế độ <code>lms_tv6_demo</code> chưa có bảng BAI_TAP / NOP_BAI / LAM_QUIZ. Chạy với bản sao CO2014 để chấm điểm (TV3).</p>');
+      return courseHead() + tabs('submissions') + card('<p class="alert alert-warning mb-0">Chế độ thử nghiệm chưa hỗ trợ chấm điểm bài nộp.</p>');
     }
     const items = data.items || [];
     const selected = data.selected;
@@ -3100,10 +3292,9 @@
       courseHead() +
       tabs('submissions') +
       head(
-        'Chấm điểm bài nộp & Quiz (TV3)',
+        'Chấm điểm bài nộp & Quiz',
         meta([
           ['Bài tập', esc(selected.tenBaiTap)],
-          ['Mã', code(selected.maBaiTap)],
           ['Loại', esc(selected.loaiLabel)],
           ['Trọng số', `${selected.trongSo}%`],
           ['Hạn nộp', esc(selected.hanNop)],
@@ -3111,13 +3302,13 @@
       ) +
       '<div id="grading-error" class="alert alert-danger hidden" role="alert"></div>' +
       `<div class="filter-bar mb-3"><label class="muted mb-0">Chọn bài cần chấm:</label><select data-nav-select="${withClass('submissions.html', c.code)}" data-nav-param="i">${items
-        .map((it) => `<option value="${esc(it.maBaiTap)}"${it.maBaiTap === selected.maBaiTap ? ' selected' : ''}>${esc(it.maBaiTap)} — ${esc(it.tenBaiTap)} (${esc(it.loaiLabel)}, ${it.trongSo}%)</option>`)
+        .map((it) => `<option value="${esc(it.maBaiTap)}"${it.maBaiTap === selected.maBaiTap ? ' selected' : ''}>${esc(it.tenBaiTap)} (${esc(it.loaiLabel)}, ${it.trongSo}%)</option>`)
         .join('')}</select></div>` +
       card(
         `<form id="form-grades" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-item="${esc(selected.maBaiTap)}">${table(
           isQuiz
-            ? ['MSSV', 'Họ và tên', 'Trạng thái', 'Số lượt (LAM_QUIZ)', 'Lần làm gần nhất', 'Điểm cuối (fn_TinhDiemCuoiQuiz)', 'Nhập/Sửa điểm (0–10)', '']
-            : ['MSSV', 'Họ và tên', 'Trạng thái nộp', 'Thời gian nộp', 'Nội dung bài nộp (NOI_DUNG_BAI_NOP)', 'Điểm (0–10)', ''],
+            ? ['MSSV', 'Họ và tên', 'Trạng thái', 'Số lượt', 'Lần làm gần nhất', 'Điểm cuối', 'Nhập/Sửa điểm (0–10)', '']
+            : ['MSSV', 'Họ và tên', 'Trạng thái nộp', 'Thời gian nộp', 'Nội dung bài nộp', 'Điểm (0–10)', ''],
           rows.map((st) => {
             if (isQuiz) {
               const last = st.latestAttempt;
@@ -3141,20 +3332,20 @@
               esc(st.hoTen),
               sbadge(st.trangThaiNop),
               esc(st.thoiGianNop ?? '—'),
-              st.contents && st.contents.length ? st.contents.map(esc).join('<br>') : '—',
+              st.contents && st.contents.length ? st.contents.map((x) => renderFileBadgeOrLink(c, x)).join('<br>') : '—',
               `<input type="number" name="grade_${esc(st.mssv)}" data-grade-mssv="${esc(st.mssv)}" min="0" max="10" step="0.01" value="${st.diemSo != null ? esc(st.diemSo) : ''}" style="width:104px">`,
               btn('Chi tiết', 'sm', withClass('grade-detail.html?s=' + encodeURIComponent(st.mssv), c.code)),
             ];
           }),
           { empty: 'Lớp chưa có sinh viên.' }
         )}
-        <p class="muted mt-2">Lưu điểm hàng loạt gọi <code>saveGradesBatch</code> (đúng ràng buộc <code>chk_nop_bai_thoi_gian</code> khi chấm SV 'Chưa nộp'), tự động kích hoạt bộ trigger TV4 cập nhật <code>THAM_GIA.DiemTrungBinh</code>.</p>
+        <p class="muted mt-2">Điểm trung bình lớp sẽ tự động cập nhật sau khi lưu.</p>
         <div class="form-actions"><button class="btn primary" type="submit">Lưu điểm</button> ${btn('Xem bảng điểm lớp', '', withClass('gradebook.html', c.code))}</div></form>`
       )
     );
   }
 
-  /* ---------- TV2 (Nhân): Lớp học, Học liệu, Thông báo, Bài tập SV & Diễn đàn ---------- */
+  /* ---------- Nội dung lớp học, Học liệu, Thông báo & Diễn đàn ---------- */
   function renderLiveCourseOverview() {
     const c = cur();
     const isLect = CTX.role === 'lecturer';
@@ -3164,32 +3355,23 @@
     const items = data.assignments || [];
     const forums = data.forums || [];
 
-    const topActions = isLect
-      ? `<div class="actions">
-          ${btn('+ Học liệu / thông báo', 'primary', withClass('material-form.html', c.code))}
-          ${btn('+ Bài tập / quiz', 'teal', withClass('assignment-form.html', c.code))}
-          ${btn('Chấm điểm', '', withClass('submissions.html', c.code))}
-          ${btn('Bảng điểm lớp', '', withClass('gradebook.html', c.code))}
-          ${btn('Diễn đàn', '', withClass('forum.html', c.code))}
+    const topBar = isLect
+      ? `<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+          <div class="actions">
+            ${btn('+ Học liệu / thông báo', 'primary', withClass('material-form.html', c.code))}
+            ${btn('+ Bài tập / quiz', 'teal', withClass('assignment-form.html', c.code))}
+          </div>
+          <button class="btn btn-link btn-sm" type="button" data-toggle-all-sections>Thu gọn toàn bộ</button>
         </div>`
-      : `<div class="actions">
-          ${btn('Học liệu', '', withClass('materials.html', c.code))}
-          ${btn('Thông báo', '', withClass('announcements.html', c.code))}
-          ${btn('Bài tập & Quiz', 'primary', withClass('quizzes.html', c.code))}
-          ${btn('Diễn đàn', 'teal', withClass('forum.html', c.code))}
-          ${btn('Điểm số', '', withClass('grades.html', c.code))}
-        </div>`;
+      : `<div class="d-flex justify-content-end mb-2"><button class="btn btn-link btn-sm" type="button" data-toggle-all-sections>Thu gọn toàn bộ</button></div>`;
 
     return (
       courseHead() +
       tabs('course') +
       (data.demoOnly
-        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng nội dung lớp học (HOC_LIEU, THONG_BAO, BAI_TAP, FORUM). Hãy chạy với CSDL CO2014 / group_project.</p>'
+        ? '<p class="alert alert-warning">Chế độ thử nghiệm chưa có đầy đủ nội dung lớp học.</p>'
         : '') +
-      `<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
-        ${topActions}
-        <button class="btn btn-link btn-sm" type="button" data-toggle-all-sections>Thu gọn toàn bộ</button>
-      </div>` +
+      topBar +
       `<section class="bk-section">
         <div class="bk-section-head" data-toggle-section><span class="bk-chevron">▾</span><h3 class="bk-section-title">Chung &amp; Thông báo (${anns.length})</h3></div>
         <div class="bk-section-body">
@@ -3199,7 +3381,7 @@
                   (a) => `<div class="bk-activity-row">
                     ${actIcon('announce')}
                     <div class="bk-act-main">
-                      <strong>${esc(a.title)}</strong> ${code(a.code)}
+                      <a class="bk-act-name" href="${withClass(isLect ? 'materials.html' : 'announcements.html', c.code)}">${esc(a.title)}</a>
                       <div class="bk-act-sub">${(a.contents || []).map(esc).join(' · ')}</div>
                     </div>
                     ${isLect ? btn('Sửa', 'sm', withClass(`material-form.html?mode=edit&type=announcement&id=${encodeURIComponent(a.code)}`, c.code)) : ''}
@@ -3218,7 +3400,7 @@
                   (m) => `<div class="bk-activity-row">
                     ${actIcon('material')}
                     <div class="bk-act-main">
-                      <strong>${esc(m.title)}</strong> ${code(m.code)}
+                      <a class="bk-act-name" href="${withClass('materials.html', c.code)}">${esc(m.title)}</a>
                       <div class="bk-act-sub">${(m.contents || []).map(esc).join(' · ')}</div>
                     </div>
                     ${isLect ? btn('Sửa', 'sm', withClass(`material-form.html?mode=edit&type=material&id=${encodeURIComponent(m.code)}`, c.code)) : ''}
@@ -3241,7 +3423,7 @@
                   return `<div class="bk-activity-row">
                     ${actIcon(isQuiz ? 'quiz' : 'assign')}
                     <div class="bk-act-main">
-                      <a class="bk-act-name" href="${href}">${esc(it.tenBaiTap)}</a> ${code(it.maBaiTap)}
+                      <a class="bk-act-name" href="${href}">${esc(it.tenBaiTap)}</a>
                       <div class="bk-act-sub">${esc(it.loaiLabel || (isQuiz ? 'Quiz' : 'Bài nộp file'))} · Trọng số: <strong>${it.trongSo}%</strong> · Hạn nộp: ${esc(it.hanNop)}</div>
                     </div>
                     ${isLect
@@ -3264,8 +3446,8 @@
                   (f) => `<div class="bk-activity-row">
                     ${actIcon('forum')}
                     <div class="bk-act-main">
-                      <a class="bk-act-name" href="${withClass('forum.html?f=' + encodeURIComponent(f.code), c.code)}">${esc(f.name)}</a> ${code(f.code)}
-                      <div class="bk-act-sub">Giảng viên tạo: ${esc(f.teacherName || f.teacherCode || '—')} · ${f.postCount ?? 0} bài viết</div>
+                      <a class="bk-act-name" href="${withClass('forum.html?f=' + encodeURIComponent(f.code), c.code)}">${esc(f.name)}</a>
+                      <div class="bk-act-sub">${f.teacherName ? `Giảng viên: ${esc(f.teacherName)} · ` : ''}${f.postCount ?? 0} bài viết</div>
                     </div>
                     ${btn('Vào diễn đàn', 'sm', withClass('forum.html?f=' + encodeURIComponent(f.code), c.code))}
                   </div>`
@@ -3289,7 +3471,7 @@
       courseHead() +
       tabs('quizzes') +
       (data.demoOnly
-        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng BAI_TAP/QUIZ. Chạy với CSDL CO2014 / group_project để xem và lọc qua <code>sp_TimKiemBaiTapTheoLop</code>.</p>'
+        ? '<p class="alert alert-warning">Chế độ thử nghiệm chưa hỗ trợ danh sách bài tập và quiz.</p>'
         : '') +
       card(
         `<h2>Danh sách Bài tập &amp; Quiz (${items.length} · Tổng trọng số ${Number(data.totalWeight ?? 0)}%)</h2>` +
@@ -3297,8 +3479,8 @@
             <input name="keyword" value="${esc(fKeyword)}" placeholder="Tìm theo tên bài tập...">
             <select name="type">
               <option value="ALL"${fType === 'ALL' ? ' selected' : ''}>Tất cả loại bài</option>
-              <option value="QUIZ"${fType === 'QUIZ' ? ' selected' : ''}>Quiz (QUIZ)</option>
-              <option value="BAI_NOP_FILE"${fType === 'BAI_NOP_FILE' ? ' selected' : ''}>Bài nộp file (BAI_NOP_FILE)</option>
+              <option value="QUIZ"${fType === 'QUIZ' ? ' selected' : ''}>Quiz</option>
+              <option value="BAI_NOP_FILE"${fType === 'BAI_NOP_FILE' ? ' selected' : ''}>Bài nộp file</option>
             </select>
             <select name="sort">
               <option value="HAN_NOP"${fSort === 'HAN_NOP' ? ' selected' : ''}>Sắp xếp: Hạn nộp tăng dần</option>
@@ -3310,27 +3492,25 @@
             ${fKeyword || fType !== 'ALL' || fSort !== 'HAN_NOP' ? `<a class="btn btn-link btn-sm" href="${withClass('quizzes.html', c.code)}">Đặt lại</a>` : ''}
           </form>` +
           table(
-            ['Mã', 'Tên bài tập', 'Loại', 'Trọng số (%)', 'Thời gian đăng', 'Hạn nộp', 'Thông tin thêm', 'Thao tác'],
+            ['Tên bài tập', 'Loại', 'Trọng số', 'Thời gian đăng', 'Hạn nộp', 'Thông tin thêm', 'Thao tác'],
             items.map((it) => {
               const isQuiz = it.loaiBaiTap === 'QUIZ';
               const href = withClass((isQuiz ? 'quiz-intro.html?i=' : 'submit.html?i=') + encodeURIComponent(it.maBaiTap), c.code);
               const extra = isQuiz
                 ? `${it.thoiLuong > 0 ? it.thoiLuong + ' phút' : 'Không giới hạn'} · Tối đa ${it.soLanLamToiDa} lần · ${esc(it.cachTinhDiem || '')}`
-                : (it.tepDinhKem && it.tepDinhKem.length ? `Tệp: ${it.tepDinhKem.map(esc).join(', ')}` : 'Nộp tệp/liên kết');
+                : (it.tepDinhKem && it.tepDinhKem.length ? `Tệp: ${it.tepDinhKem.map((f) => renderFileBadgeOrLink(c, f)).join(' ')}` : 'Nộp tệp/liên kết');
               return [
-                code(it.maBaiTap),
                 `<a class="fw-medium" href="${href}">${esc(it.tenBaiTap)}</a>`,
-                esc(it.loaiLabel || (isQuiz ? 'Quiz' : 'Bài nộp file')),
+                `<span class="text-nowrap">${esc(it.loaiLabel || (isQuiz ? 'Quiz' : 'Bài nộp file'))}</span>`,
                 `${it.trongSo}%`,
-                esc(it.thoiGianDang),
-                esc(it.hanNop),
+                fmtTableDate(it.thoiGianDang),
+                fmtTableDate(it.hanNop),
                 extra,
                 btn(isQuiz ? 'Vào Quiz' : 'Nộp bài', 'sm', href),
               ];
             }),
             { empty: 'Không có bài tập hoặc quiz nào khớp điều kiện lọc.' }
-          ) +
-          '<p class="muted mt-2 mb-0">Tìm kiếm &amp; sắp xếp trực tiếp bằng Stored Procedure <code>sp_TimKiemBaiTapTheoLop</code> (TV2).</p>'
+          )
       )
     );
   }
@@ -3339,23 +3519,31 @@
     const c = cur();
     const data = liveData.materialsData || { materials: [], demoOnly: false };
     const mats = data.materials || [];
+    const firstDownloadable = (contents) => (contents || []).find((line) => isDownloadableFileName(line));
     return (
       courseHead() +
       tabs('materials') +
       (data.demoOnly
-        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng HOC_LIEU / NOI_DUNG_HOC_LIEU.</p>'
+        ? '<p class="alert alert-warning">Chế độ thử nghiệm chưa hỗ trợ danh sách học liệu.</p>'
         : '') +
       card(
         `<h2>Học liệu lớp học (${mats.length})</h2>` +
           table(
-            ['Mã học liệu', 'Tiêu đề', 'Nội dung (NOI_DUNG_HOC_LIEU)', 'Giảng viên đăng', 'Tải về'],
-            mats.map((m) => [
-              code(m.code),
-              esc(m.title),
-              (m.contents || []).map(esc).join('<br>') || '—',
-              esc(m.teacherName || m.teacherCode || '—'),
-              `<button class="btn btn-link btn-sm px-1" type="button" data-alert="${esc('Tệp/liên kết học liệu: ' + ((m.contents && m.contents[0]) || m.title))}">Mở / Tải</button>`,
-            ]),
+            ['Tiêu đề', 'Nội dung / Tài liệu', 'Giảng viên đăng', 'Tải về'],
+            mats.map((m) => {
+              const dlItem = firstDownloadable(m.contents);
+              const dlCell = dlItem
+                ? (/^https?:\/\//i.test(dlItem)
+                    ? `<a class="btn btn-outline-primary btn-sm" href="${esc(dlItem)}" target="_blank" rel="noopener noreferrer">Mở liên kết</a>`
+                    : `<a class="btn btn-outline-primary btn-sm" href="${esc(fileDownloadUrl(c, dlItem))}" download="${esc(dlItem)}">Tải tệp</a>`)
+                : '<span class="text-muted">—</span>';
+              return [
+                `<strong>${esc(m.title)}</strong>`,
+                (m.contents || []).map((line) => renderFileBadgeOrLink(c, line)).join('<br>') || '—',
+                esc(m.teacherName || m.teacherCode || '—'),
+                dlCell,
+              ];
+            }),
             { empty: 'Lớp chưa có học liệu nào.' }
           )
       )
@@ -3370,7 +3558,7 @@
       courseHead() +
       tabs('announcements') +
       (data.demoOnly
-        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng THONG_BAO / NOI_DUNG_THONG_BAO.</p>'
+        ? '<p class="alert alert-warning">Chế độ thử nghiệm chưa hỗ trợ danh sách thông báo.</p>'
         : '') +
       card(
         `<h2>Thông báo lớp học (${anns.length})</h2>` +
@@ -3378,7 +3566,7 @@
             ? anns
                 .map(
                   (a) => `<div class="post">
-                    <strong>${esc(a.title)}</strong> ${code(a.code)}
+                    <strong>${esc(a.title)}</strong>
                     <div class="muted">Đăng bởi ${esc(a.teacherName || a.teacherCode || '—')}</div>
                     ${(a.contents || []).map((line) => `<p class="mb-1 mt-1" style="white-space:pre-wrap">${esc(line)}</p>`).join('')}
                   </div>`
@@ -3399,26 +3587,26 @@
       courseHead() +
       tabs('materials') +
       head(
-        'Học liệu &amp; thông báo (TV2)',
-        'Quản lý trực tiếp bảng HOC_LIEU, NOI_DUNG_HOC_LIEU, THONG_BAO, NOI_DUNG_THONG_BAO trong MySQL',
+        'Học liệu &amp; thông báo',
+        'Đăng tải tài liệu bài giảng và thông báo cho sinh viên trong lớp.',
         btn('+ Tạo học liệu / thông báo', 'primary', withClass('material-form.html', c.code))
       ) +
       (matData.demoOnly || annData.demoOnly
-        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng HOC_LIEU / THONG_BAO. Chạy với CO2014 / group_project để thao tác CRUD.</p>'
+        ? '<p class="alert alert-warning">Chế độ thử nghiệm chưa hỗ trợ tạo hoặc chỉnh sửa học liệu và thông báo.</p>'
         : '') +
       '<div id="materials-error" class="alert alert-danger hidden" role="alert"></div>' +
       card(
         `<h2>Học liệu (${mats.length})</h2>` +
           table(
-            ['Mã học liệu', 'Tiêu đề', 'Nội dung (đa trị)', 'Giảng viên đăng', 'Thao tác'],
+            ['Tiêu đề', 'Nội dung / Tệp', 'Giảng viên đăng', 'Thao tác'],
             mats.map((m) => [
-              code(m.code),
-              esc(m.title),
-              (m.contents || []).map(esc).join('<br>') || '—',
+              `<strong>${esc(m.title)}</strong>`,
+              (m.contents || []).map((line) => renderFileBadgeOrLink(c, line)).join('<br>') || '—',
               esc(m.teacherName || m.teacherCode || '—'),
-              btn('Sửa', 'sm', withClass(`material-form.html?mode=edit&type=material&id=${encodeURIComponent(m.code)}`, c.code)) +
-                ' ' +
-                `<button class="btn btn-link btn-sm px-1 text-danger" type="button" data-delete-material="${esc(m.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-class="${esc(c.code)}">Xóa</button>`,
+              `<div class="table-actions">${
+                btn('Sửa', 'sm', withClass(`material-form.html?mode=edit&type=material&id=${encodeURIComponent(m.code)}`, c.code)) +
+                `<button class="btn btn-link btn-sm px-1 text-danger" type="button" data-delete-material="${esc(m.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-class="${esc(c.code)}">Xóa</button>`
+              }</div>`,
             ]),
             { empty: 'Chưa có học liệu nào.' }
           )
@@ -3426,15 +3614,15 @@
       card(
         `<h2>Thông báo (${anns.length})</h2>` +
           table(
-            ['Mã thông báo', 'Tiêu đề', 'Nội dung (đa trị)', 'Giảng viên đăng', 'Thao tác'],
+            ['Tiêu đề', 'Nội dung', 'Giảng viên đăng', 'Thao tác'],
             anns.map((a) => [
-              code(a.code),
-              esc(a.title),
+              `<strong>${esc(a.title)}</strong>`,
               (a.contents || []).map(esc).join('<br>') || '—',
               esc(a.teacherName || a.teacherCode || '—'),
-              btn('Sửa', 'sm', withClass(`material-form.html?mode=edit&type=announcement&id=${encodeURIComponent(a.code)}`, c.code)) +
-                ' ' +
-                `<button class="btn btn-link btn-sm px-1 text-danger" type="button" data-delete-announcement="${esc(a.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-class="${esc(c.code)}">Xóa</button>`,
+              `<div class="table-actions">${
+                btn('Sửa', 'sm', withClass(`material-form.html?mode=edit&type=announcement&id=${encodeURIComponent(a.code)}`, c.code)) +
+                `<button class="btn btn-link btn-sm px-1 text-danger" type="button" data-delete-announcement="${esc(a.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-class="${esc(c.code)}">Xóa</button>`
+              }</div>`,
             ]),
             { empty: 'Chưa có thông báo nào.' }
           )
@@ -3456,18 +3644,17 @@
 
     return (
       head(
-        existing ? `Chỉnh sửa ${isAnn ? 'thông báo' : 'học liệu'} ${existing.code}` : 'Tạo học liệu / thông báo',
-        'Lưu vào bảng HOC_LIEU / THONG_BAO kèm thuộc tính đa trị NOI_DUNG_* trong MySQL',
+        existing ? `Chỉnh sửa ${isAnn ? 'thông báo' : 'học liệu'}: ${esc(existing.title)}` : 'Tạo học liệu / thông báo',
+        `Lớp ${code(classLabel(c))}`,
         '',
         [['Học liệu & thông báo', withClass('materials.html', c.code)]]
       ) +
       '<div id="content-form-error" class="alert alert-danger hidden" role="alert"></div>' +
       card(
         `<form id="form-material" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-edit-id="${existing ? esc(existing.code) : ''}" data-edit-type="${existing ? esc(kind) : ''}"><div class="form-grid">
-          ${field('Loại', `<select name="type"${existing ? ' disabled' : ''}><option value="material"${!isAnn ? ' selected' : ''}>Học liệu (HOC_LIEU)</option><option value="announcement"${isAnn ? ' selected' : ''}>Thông báo (THONG_BAO)</option></select>`)}
-          ${field('Mã bộ phận (tự sinh)', `<input value="${existing ? esc(existing.code) : ''}" placeholder="VD: ${esc(c.code)}_HL01 hoặc _TB01" disabled>`, 'Hệ thống tự sinh theo định dạng khóa bộ phận')}
-          <div class="full">${field('Tiêu đề (TieuDe)', `<input name="title" required value="${existing ? esc(existing.title) : ''}" placeholder="Nhập tiêu đề học liệu hoặc thông báo">`)}</div>
-          <div class="full">${field('Nội dung (đa trị)', multiTextRows('mat-content-list', 'content[]', existing ? existing.contents : [''], 'Nhập nội dung, đường dẫn hoặc tên tệp...', true), 'Có thể thêm nhiều mục nội dung (NOI_DUNG_HOC_LIEU / NOI_DUNG_THONG_BAO)')}</div>
+          ${field('Loại', `<select name="type"${existing ? ' disabled' : ''}><option value="material"${!isAnn ? ' selected' : ''}>Học liệu</option><option value="announcement"${isAnn ? ' selected' : ''}>Thông báo</option></select>`)}
+          <div class="full">${field('Tiêu đề', `<input name="title" required value="${existing ? esc(existing.title) : ''}" placeholder="Nhập tiêu đề học liệu hoặc thông báo">`)}</div>
+          <div class="full">${field('Nội dung', multiTextRows('mat-content-list', 'content[]', existing ? existing.contents : [''], 'Nhập nội dung, đường dẫn hoặc tên tệp...', true), 'Có thể thêm nhiều dòng nội dung hoặc nhiều tệp')}</div>
           <div class="full">${field('Chọn thêm tệp từ máy (tùy chọn)', '<input type="file" name="file" multiple>')}</div>
         </div>
         <div class="form-actions"><a class="btn" href="${withClass('materials.html', c.code)}">Hủy</a><button class="btn primary" type="submit">${existing ? 'Lưu thay đổi' : 'Đăng'}</button></div>
@@ -3511,37 +3698,35 @@
       head(
         `${actIcon('forum')} ${activeForum ? esc(activeForum.name) : 'Diễn đàn thảo luận'}`,
         meta([
-          ['Mã forum', activeForum ? code(activeForum.code) : 'Chưa có'],
           ...(activeForum && (activeForum.teacherName || activeForum.teacherCode)
             ? [['Giảng viên tạo', esc(activeForum.teacherName || activeForum.teacherCode)]]
             : []),
           ['Số diễn đàn', forums.length],
-          ['Chủ đề gốc', roots.length],
+          ['Chủ đề thảo luận', roots.length],
         ])
       ) +
       (data.demoOnly
-        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng FORUM / BAI_VIET. Chạy với CSDL CO2014 / group_project để sử dụng Diễn đàn (TV2).</p>'
+        ? '<p class="alert alert-warning">Chế độ thử nghiệm chưa hỗ trợ diễn đàn thảo luận.</p>'
         : '') +
       '<div id="forum-error" class="alert alert-danger hidden" role="alert"></div>' +
-      `<div class="bk-info-box"><div class="muted">Thành viên lớp ${code(classLabel(c))} trao đổi trực tiếp trên bảng <code>FORUM</code> &amp; <code>BAI_VIET</code> (được bảo vệ bởi Trigger <code>trg_bai_viet_tac_gia_hop_le</code>).</div></div>` +
       `<div class="filter-bar">
         <input data-filter-q="#tbl-forum-posts" placeholder="Tìm kiếm chủ đề thảo luận...">
         ${forums.length > 1
           ? `<select data-nav-select="${withClass('forum.html', c.code)}" data-nav-param="f">${forums
-              .map((f) => `<option value="${esc(f.code)}"${activeForum && f.code === activeForum.code ? ' selected' : ''}>${esc(f.code)} — ${esc(f.name)}</option>`)
+              .map((f) => `<option value="${esc(f.code)}"${activeForum && f.code === activeForum.code ? ' selected' : ''}>${esc(f.name)}</option>`)
               .join('')}</select>`
           : ''}
-        ${activeForum ? '<button class="btn btn-teal" type="button" data-show="#new-thread">Thêm một chủ đề thảo luận mới</button>' : ''}
+        ${activeForum ? '<button class="btn btn-teal" type="button" data-show="#new-thread">Thêm chủ đề mới</button>' : ''}
         ${lect ? '<button class="btn btn-primary" type="button" data-show="#new-forum">Tạo forum mới</button>' : ''}
       </div>` +
       (lect
-        ? `<section class="card hidden" id="new-forum"><div class="card-body"><h2>Tạo forum mới cho lớp ${code(classLabel(c))}</h2><form id="form-new-forum" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}">
-            ${field('Tên forum (TenForum)', '<input name="name" required placeholder="VD: Thảo luận bài tập lớn">')}
-            <div class="form-actions"><button class="btn" type="button" data-hide="#new-forum">Hủy</button><button class="btn primary" type="submit">Tạo forum</button></div>
+        ? `<section class="card hidden" id="new-forum"><div class="card-body"><h2>Tạo diễn đàn mới cho lớp ${code(classLabel(c))}</h2><form id="form-new-forum" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}">
+            ${field('Tên diễn đàn', '<input name="name" required placeholder="VD: Thảo luận bài tập lớn">')}
+            <div class="form-actions"><button class="btn" type="button" data-hide="#new-forum">Hủy</button><button class="btn primary" type="submit">Tạo diễn đàn</button></div>
           </form></div></section>`
         : '') +
       (activeForum
-        ? `<section class="card hidden" id="new-thread"><div class="card-body"><h2>Đăng bài viết mới vào ${esc(activeForum.name)} (${code(activeForum.code)})</h2><form id="form-new-thread" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-forum="${esc(activeForum.code)}">
+        ? `<section class="card hidden" id="new-thread"><div class="card-body"><h2>Đăng chủ đề mới vào ${esc(activeForum.name)}</h2><form id="form-new-thread" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-forum="${esc(activeForum.code)}">
             ${field('Tiêu đề bài viết', '<input name="title" required placeholder="Nhập tiêu đề bài viết">')}
             ${field('Nội dung', '<textarea name="content" rows="4" required placeholder="Nội dung bài viết..."></textarea>')}
             <div class="form-actions"><button class="btn" type="button" data-hide="#new-thread">Hủy</button><button class="btn primary" type="submit">Đăng bài viết</button></div>
@@ -3550,19 +3735,20 @@
       (roots.length
         ? card(
             table(
-              ['Mã bài viết', 'Tiêu đề bài viết', 'Người đăng', 'Phản hồi', 'Thời gian đăng', 'Thao tác'],
+              ['Chủ đề thảo luận', 'Người đăng', 'Phản hồi', 'Thời gian đăng', 'Thao tác'],
               roots.map((p) => {
                 const replyCount = countDescendants(p.code, allPosts);
                 const canDelete = lect || (p.authorAccount && p.authorAccount === ownAcc);
                 const href = withClass(`forum-post.html?f=${encodeURIComponent(p.forum)}&p=${encodeURIComponent(p.code)}`, c.code);
-                const actions = btn('Xem', 'sm', href) +
+                const actions = `<div class="table-actions">${
+                  btn('Xem', 'sm', href) +
                   (canDelete
-                    ? ` <button class="btn btn-link btn-sm px-1 text-danger" type="button" data-delete-post="${esc(p.code)}" data-forum="${esc(p.forum)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}">Xóa</button>`
-                    : '');
+                    ? `<button class="btn btn-link btn-sm px-1 text-danger" type="button" data-delete-post="${esc(p.code)}" data-forum="${esc(p.forum)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}">Xóa</button>`
+                    : '')
+                }</div>`;
                 return {
                   attrs: ` data-search="${esc(`${p.code} ${p.title} ${formatPostAuthor(p)}`.toLowerCase())}"`,
                   cells: [
-                    code(p.code),
                     `<a class="fw-medium" href="${href}">${esc(p.title)}</a>`,
                     esc(formatPostAuthor(p)),
                     replyCount,
@@ -3605,13 +3791,13 @@
         : '';
 
     const replyTargets = [root, ...replies];
+    const postByCode = new Map(replyTargets.map((item) => [item.code, item]));
 
     return (
       head(
         `${actIcon('forum')} ${esc(root.title)}`,
         meta([
-          ['Mã bài viết', code(root.code)],
-          ['Forum', `${code(root.forum)} ${forumObj ? esc(forumObj.name) : ''}`],
+          ['Diễn đàn', forumObj ? esc(forumObj.name) : 'Diễn đàn chung'],
           ['Người đăng', esc(formatPostAuthor(root))],
           ['Đăng lúc', esc(root.time || '—')],
         ]),
@@ -3619,7 +3805,7 @@
           ? btn('Chỉnh sửa bài viết', '', withClass(`forum-post-edit.html?f=${encodeURIComponent(root.forum)}&p=${encodeURIComponent(root.code)}&root=${encodeURIComponent(root.code)}`, c.code))
           : '') +
           (isLect || (root.authorAccount && root.authorAccount === ownAcc)
-            ? ` <button class="btn btn-outline-danger" type="button" data-delete-post="${esc(root.code)}" data-forum="${esc(root.forum)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-after="${esc(forumHref)}">Xóa chủ đề (đệ quy)</button>`
+            ? ` <button class="btn btn-outline-danger" type="button" data-delete-post="${esc(root.code)}" data-forum="${esc(root.forum)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-after="${esc(forumHref)}">Xóa chủ đề</button>`
             : ''),
         [[forumObj ? forumObj.name : 'Diễn đàn', forumHref]]
       ) +
@@ -3635,20 +3821,21 @@
         `<h2>Bài phản hồi (${replies.length})</h2>` +
           (replies.length
             ? replies
-                .map(
-                  (r) =>
-                    `<div class="post"${r.parentCode && r.parentCode !== root.code ? ' style="margin-left:1.5rem;border-left:3px solid var(--bk-teal);padding-left:.75rem"' : ''}>
+                .map((r) => {
+                  const parentItem = r.parentCode ? postByCode.get(r.parentCode) : null;
+                  const parentLabel = parentItem ? (parentItem.authorName || parentItem.title) : '';
+                  return `<div class="post"${r.parentCode && r.parentCode !== root.code ? ' style="margin-left:1.5rem;border-left:3px solid var(--bk-teal);padding-left:.75rem"' : ''}>
                       <div class="d-flex align-items-start gap-2">
                         ${brandImg('profile-avatar-img xs', formatPostAuthor(r))}
                         <div class="flex-grow-1">
-                          <strong>${esc(r.title)}</strong> ${code(r.code)}
-                          ${r.parentCode && r.parentCode !== root.code ? `<span class="badge bg-light text-dark ms-1">↳ Phản hồi ${esc(r.parentCode)}</span>` : ''}
+                          <strong>${esc(r.title)}</strong>
+                          ${r.parentCode && r.parentCode !== root.code && parentLabel ? `<span class="badge bg-light text-dark ms-1">↳ Phản hồi ${esc(parentLabel)}</span>` : ''}
                           <div class="muted">${esc(formatPostAuthor(r))} đăng lúc ${esc(r.time || '—')}${editLink(r)}${delLink(r)}</div>
                           <p class="mb-0 mt-1" style="white-space:pre-wrap">${esc(r.content)}</p>
                         </div>
                       </div>
-                    </div>`
-                )
+                    </div>`;
+                })
                 .join('')
             : '<p class="text-muted mb-0">Chưa có phản hồi nào.</p>')
       ) +
@@ -3656,7 +3843,7 @@
         `<h2>Gửi bài phản hồi</h2>
         <form id="form-reply" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-forum="${esc(root.forum)}" data-parent="${esc(root.code)}">
           ${replyTargets.length > 1
-            ? field('Phản hồi cho bài viết', `<select name="parentCode">${replyTargets.map((t) => `<option value="${esc(t.code)}"${t.code === root.code ? ' selected' : ''}>${esc(t.code)} — ${esc(t.title)} (${esc(t.authorName || t.authorCode)})</option>`).join('')}</select>`, 'Tự động ghi đủ 5 cột khóa cha (*_Goc) trong MySQL')
+            ? field('Phản hồi cho bài viết', `<select name="parentCode">${replyTargets.map((t) => `<option value="${esc(t.code)}"${t.code === root.code ? ' selected' : ''}>${esc(t.title)} — ${esc(t.authorName || t.authorCode || '')}</option>`).join('')}</select>`)
             : `<input type="hidden" name="parentCode" value="${esc(root.code)}">`}
           ${field('Tiêu đề bài viết', `<input name="title" required value="Re: ${esc(root.title)}">`)}
           ${field('Nội dung', '<textarea name="content" rows="3" required placeholder="Nhập nội dung phản hồi..."></textarea>')}
@@ -3684,7 +3871,7 @@
     return (
       head(
         'Chỉnh sửa bài viết',
-        meta([['Mã bài viết', code(p.code)], ['Đăng lúc', esc(p.time || '—')]]),
+        meta([['Đăng lúc', esc(p.time || '—')]]),
         '',
         [['Diễn đàn', withClass('forum.html?f=' + encodeURIComponent(p.forum), c.code)], ['Bài viết', backHref]]
       ) +
@@ -4216,7 +4403,7 @@
         const roleKey = val('role');
         await apiRequest('/users', { method: 'POST', body: { account: val('account'), email: val('email'), ho: val('ho'), ten: val('ten'), password: f.elements.password.value, status: val('status'), roleKey,
           code: val(roleKey === 'admin' ? 'adminCode' : roleKey === 'lecturer' ? 'teacherCode' : 'mssv'), phones: phones(), managerAdminCode: val('managerAdminCode') } });
-        setFlash('Đã tạo tài khoản trong MySQL.'); location.href = 'users.html'; return;
+        setFlash('Đã tạo tài khoản.'); location.href = 'users.html'; return;
       }
       if (f.id === 'form-user-edit') {
         const body = { ho: val('ho'), ten: val('ten'), status: val('status'), phones: phones(), password: f.elements.password.value };
@@ -4227,7 +4414,7 @@
       if (f.id === 'form-subject') {
         const edit = f.dataset.edit;
         await apiRequest('/subjects' + (edit ? '/' + encodeURIComponent(edit) : ''), { method: edit ? 'PATCH' : 'POST', body: { code: val('code'), name: val('name'), departmentCode: val('departmentCode'), admins: selected('admins') } });
-        setFlash('Đã lưu môn học trong MySQL.'); location.href = 'subjects.html'; return;
+        setFlash('Đã lưu môn học.'); location.href = 'subjects.html'; return;
       }
       if (f.id === 'form-profile') {
         await apiRequest('/me', { method: 'PATCH', body: { ho: val('ho'), ten: val('ten'), password: f.elements.password.value, phones: phones() } });
@@ -4253,7 +4440,7 @@
           studentCodes: selected('studentCodes'),
         };
         await apiRequest('/classes', { method: 'POST', body: payload });
-        setFlash(`Đã tạo lớp học ${payload.subject}_${payload.term}_${payload.name} trong MySQL.`);
+        setFlash(`Đã tạo lớp học ${payload.subject} · HK${payload.term} · ${payload.name}.`);
         location.href = 'courses.html';
         return;
       }
@@ -4267,7 +4454,7 @@
           studentCodes: selected('studentCodes'),
         };
         await apiRequest('/classes', { method: 'PATCH', body: payload });
-        setFlash(`Đã cập nhật lớp học ${f.dataset.code} trong MySQL.`);
+        setFlash('Đã cập nhật lớp học.');
         location.href = 'courses.html';
         return;
       }
@@ -4285,12 +4472,10 @@
           ? (f.dataset.editKind || (val('kind') === 'quiz' ? 'QUIZ' : 'BAI_NOP_FILE'))
           : (val('kind') === 'quiz' ? 'QUIZ' : 'BAI_NOP_FILE');
         const attachments = $$('input[name="attachment[]"]', f).map((x) => x.value.trim()).filter(Boolean);
-        const fileInput = f.elements.namedItem('file');
-        if (fileInput && fileInput.files && fileInput.files.length) {
-          Array.from(fileInput.files).forEach((fl) => {
-            if (fl.name && !attachments.includes(fl.name)) attachments.push(fl.name);
-          });
-        }
+        const uploadedFiles = await uploadSelectedFiles(f, f.elements.namedItem('file'));
+        uploadedFiles.forEach((name) => {
+          if (name && !attachments.includes(name)) attachments.push(name);
+        });
         const body = {
           subject: f.dataset.subject,
           term: f.dataset.term,
@@ -4311,23 +4496,20 @@
         }
         if (editCode) {
           await apiRequest('/assignments/' + encodeURIComponent(editCode), { method: 'PUT', body });
-          setFlash('Đã cập nhật bài tập ' + editCode + ' trong MySQL.');
+          setFlash('Đã cập nhật bài tập.');
         } else {
-          const created = await apiRequest('/assignments', { method: 'POST', body });
-          const createdCode = created?.assignment?.maBaiTap || '';
-          setFlash('Đã tạo bài tập ' + createdCode + ' trong MySQL.');
+          await apiRequest('/assignments', { method: 'POST', body });
+          setFlash('Đã tạo bài tập mới.');
         }
         location.href = withClass('assignments.html', f.dataset.class);
         return;
       }
       if (f.id === 'form-file-submit') {
         const contents = $$('input[name="subContent[]"]', f).map((x) => x.value.trim()).filter(Boolean);
-        const fileInput = f.elements.namedItem('file');
-        if (fileInput && fileInput.files && fileInput.files.length) {
-          Array.from(fileInput.files).forEach((fl) => {
-            if (fl.name && !contents.includes(fl.name)) contents.push(fl.name);
-          });
-        }
+        const uploadedFiles = await uploadSelectedFiles(f, f.elements.namedItem('file'));
+        uploadedFiles.forEach((name) => {
+          if (name && !contents.includes(name)) contents.push(name);
+        });
         await apiRequest('/submissions/file', {
           method: 'POST',
           body: {
@@ -4358,7 +4540,7 @@
           },
         });
         clearTimers();
-        setFlash(`Đã lưu lượt làm thứ ${res.lanLamThu} vào MySQL (LAM_QUIZ).`);
+        setFlash(`Đã nộp lượt làm bài thứ ${res.lanLamThu}.`);
         location.href = withClass(`quiz-intro.html?i=${encodeURIComponent(f.dataset.item)}&done=1`, f.dataset.class);
         return;
       }
@@ -4378,7 +4560,7 @@
             grades,
           },
         });
-        setFlash('Đã lưu điểm vào MySQL và đồng bộ Điểm trung bình lớp (Trigger TV4).');
+        setFlash('Đã lưu điểm và cập nhật điểm trung bình lớp.');
         await mount();
         return;
       }
@@ -4394,13 +4576,10 @@
         const editId = f.dataset.editId || '';
         const kind = editId ? f.dataset.editType : val('type');
         const contents = $$('input[name="content[]"]', f).map((x) => x.value.trim()).filter(Boolean);
-        const fileInput = f.elements.namedItem('file');
-        if (fileInput && fileInput.files && fileInput.files.length) {
-          Array.from(fileInput.files).forEach((fl) => {
-            const entry = `File ${fl.name}`;
-            if (fl.name && !contents.includes(entry)) contents.push(entry);
-          });
-        }
+        const uploadedFiles = await uploadSelectedFiles(f, f.elements.namedItem('file'));
+        uploadedFiles.forEach((name) => {
+          if (name && !contents.includes(name)) contents.push(name);
+        });
         const endpoint = kind === 'announcement' ? '/announcements' : '/materials';
         const label = kind === 'announcement' ? 'thông báo' : 'học liệu';
         const body = {
@@ -4412,11 +4591,10 @@
         };
         if (editId) {
           await apiRequest(`${endpoint}/${encodeURIComponent(editId)}`, { method: 'PUT', body });
-          setFlash(`Đã cập nhật ${label} ${editId} trong MySQL.`);
+          setFlash(`Đã cập nhật ${label}.`);
         } else {
-          const created = await apiRequest(endpoint, { method: 'POST', body });
-          const createdCode = created?.material?.code || created?.announcement?.code || '';
-          setFlash(`Đã đăng ${label} ${createdCode} vào MySQL.`);
+          await apiRequest(endpoint, { method: 'POST', body });
+          setFlash(`Đã đăng ${label} mới.`);
         }
         location.href = withClass('materials.html', f.dataset.class);
         return;
@@ -4432,12 +4610,12 @@
           },
         });
         const newCode = created?.forum?.code || '';
-        setFlash(`Đã tạo diễn đàn ${newCode} trong MySQL.`);
+        setFlash('Đã tạo diễn đàn mới.');
         location.href = withClass('forum.html' + (newCode ? '?f=' + encodeURIComponent(newCode) : ''), f.dataset.class);
         return;
       }
       if (f.id === 'form-new-thread') {
-        const created = await apiRequest('/forums/posts', {
+        await apiRequest('/forums/posts', {
           method: 'POST',
           body: {
             subject: f.dataset.subject,
@@ -4448,7 +4626,7 @@
             content: f.elements.namedItem('content')?.value.trim() || '',
           },
         });
-        setFlash(`Đã đăng bài viết ${created?.post?.code || ''} vào MySQL.`);
+        setFlash('Đã đăng bài viết mới.');
         await mount();
         return;
       }
@@ -4466,7 +4644,7 @@
             content: f.elements.namedItem('content')?.value.trim() || '',
           },
         });
-        setFlash('Đã gửi phản hồi vào MySQL (đã ghi đủ 5 cột khóa cha *_Goc).');
+        setFlash('Đã gửi phản hồi.');
         await mount();
         return;
       }
@@ -4482,7 +4660,7 @@
             content: f.elements.namedItem('content')?.value.trim() || '',
           },
         });
-        setFlash('Đã lưu chỉnh sửa bài viết trong MySQL.');
+        setFlash('Đã lưu chỉnh sửa bài viết.');
         location.href = f.dataset.back;
         return;
       }
@@ -4511,47 +4689,47 @@
         await apiRequest('/subjects/' + encodeURIComponent(el.dataset.deleteSubject), { method: 'DELETE' });
       } else if (el.dataset.deleteCourse) {
         const cc = el.dataset.deleteCourse;
-        if (!confirm(`Xóa lớp học ${cc} cùng toàn bộ dữ liệu liên quan (học liệu, thông báo, bài tập, diễn đàn, tham gia)?`)) return;
+        if (!confirm(`Xóa lớp học ${cc} cùng toàn bộ dữ liệu liên quan?`)) return;
         const qs = new URLSearchParams({ subject: el.dataset.subject, term: el.dataset.term, name: el.dataset.name });
         await apiRequest('/classes?' + qs.toString(), { method: 'DELETE' });
-        setFlash('Đã xóa lớp học ' + cc + ' khỏi MySQL.'); await mount(); return;
+        setFlash('Đã xóa lớp học.'); await mount(); return;
       } else if (el.dataset.deleteItem) {
         const codeVal = el.dataset.deleteItem;
-        if (!confirm('Xóa bài tập/quiz ' + codeVal + '?\n(Hệ thống chỉ cho xóa khi lớp đang học và chưa có sinh viên được chấm điểm.)')) return;
+        if (!confirm('Xóa bài tập/quiz này?\n(Chỉ có thể xóa khi lớp đang học và chưa có sinh viên được chấm điểm.)')) return;
         const qs = new URLSearchParams({ subject: el.dataset.subject, term: el.dataset.term, name: el.dataset.name });
         await apiRequest('/assignments/' + encodeURIComponent(codeVal) + '?' + qs.toString(), { method: 'DELETE' });
-        setFlash('Đã xóa bài tập ' + codeVal + ' khỏi MySQL.'); await mount(); return;
+        setFlash('Đã xóa bài tập.'); await mount(); return;
       } else if (el.dataset.removeSubmission) {
         const itemCode = el.dataset.removeSubmission;
         if (!confirm('Loại bỏ bài nộp hiện tại của bạn?')) return;
         const qs = new URLSearchParams({ subject: el.dataset.subject, term: el.dataset.term, name: el.dataset.name, item: itemCode });
         await apiRequest('/submissions/file?' + qs.toString(), { method: 'DELETE' });
-        setFlash('Đã loại bỏ bài nộp khỏi MySQL.'); await mount(); return;
+        setFlash('Đã loại bỏ bài nộp.'); await mount(); return;
       } else if (el.dataset.deleteMaterial) {
         const codeVal = el.dataset.deleteMaterial;
-        if (!confirm('Xóa học liệu ' + codeVal + '?')) return;
+        if (!confirm('Xóa học liệu này?')) return;
         const qs = new URLSearchParams({ subject: el.dataset.subject, term: el.dataset.term, name: el.dataset.name });
         await apiRequest('/materials/' + encodeURIComponent(codeVal) + '?' + qs.toString(), { method: 'DELETE' });
-        setFlash('Đã xóa học liệu ' + codeVal + ' khỏi MySQL.'); await mount(); return;
+        setFlash('Đã xóa học liệu.'); await mount(); return;
       } else if (el.dataset.deleteAnnouncement) {
         const codeVal = el.dataset.deleteAnnouncement;
-        if (!confirm('Xóa thông báo ' + codeVal + '?')) return;
+        if (!confirm('Xóa thông báo này?')) return;
         const qs = new URLSearchParams({ subject: el.dataset.subject, term: el.dataset.term, name: el.dataset.name });
         await apiRequest('/announcements/' + encodeURIComponent(codeVal) + '?' + qs.toString(), { method: 'DELETE' });
-        setFlash('Đã xóa thông báo ' + codeVal + ' khỏi MySQL.'); await mount(); return;
+        setFlash('Đã xóa thông báo.'); await mount(); return;
       } else if (el.dataset.deletePost) {
         const codeVal = el.dataset.deletePost;
-        if (!confirm('Xóa bài viết ' + codeVal + ' cùng toàn bộ phản hồi con (xóa đệ quy)?')) return;
+        if (!confirm('Xóa bài viết này cùng toàn bộ phản hồi?')) return;
         const qs = new URLSearchParams({ subject: el.dataset.subject, term: el.dataset.term, name: el.dataset.name, forum: el.dataset.forum });
         await apiRequest('/forums/posts/' + encodeURIComponent(codeVal) + '?' + qs.toString(), { method: 'DELETE' });
         if (el.dataset.after) {
-          setFlash('Đã xóa bài viết ' + codeVal + ' và toàn bộ phản hồi con.');
+          setFlash('Đã xóa chủ đề thảo luận.');
           location.href = el.dataset.after;
           return;
         }
-        setFlash('Đã xóa bài viết ' + codeVal + ' khỏi MySQL.'); await mount(); return;
-      } else throw new Error('Thao tác mock không được phép trong chế độ MySQL.');
-      setFlash('Đã cập nhật dữ liệu MySQL.'); await mount();
+        setFlash('Đã xóa bài viết.'); await mount(); return;
+      } else throw new Error('Thao tác này chưa được hỗ trợ.');
+      setFlash('Đã lưu thay đổi.'); await mount();
     });
   }, true);
 
@@ -4621,19 +4799,32 @@
       : '';
 
     const notifs = s ? buildNotifications() : [];
+    const readSet = s ? getReadNotifs(s.account) : new Set();
+    const unreadCount = notifs.filter((n) => !readSet.has(notifIdOf(n))).length;
     const notifMenu = s
       ? `<div class="dropdown d-flex align-items-center me-1">
           <button class="nav-icon-btn" type="button" data-menu-toggle aria-label="Thông báo" title="Thông báo">
             ${ICONS.bell}
-            ${notifs.length ? `<span class="nav-badge-count">${notifs.length}</span>` : ''}
+            <span class="nav-badge-count${unreadCount ? '' : ' hidden'}" id="notif-badge">${unreadCount}</span>
           </button>
           <div class="dropdown-menu dropdown-menu-end notif-menu">
-            <div class="notif-head"><span>Thông báo (${notifs.length})</span></div>
+            <div class="notif-head">
+              <span id="notif-head-title">Thông báo${unreadCount ? ` (${unreadCount} chưa đọc)` : ''}</span>
+              <button class="btn btn-link btn-sm p-0 notif-head-btn${unreadCount ? '' : ' hidden'}" type="button" data-notif-read-all>Đánh dấu đã đọc</button>
+            </div>
             <div class="notif-list">
               ${notifs.length
                 ? notifs.map((n) => {
+                    const id = notifIdOf(n);
+                    const isRead = readSet.has(id);
                     const href = /^(https?:\/\/|\/|\.\.\/)/.test(String(n.href || '')) ? n.href : `${CTX.root}${role}/${n.href || ''}`;
-                    return `<a class="notif-item" href="${esc(href)}"><div>${esc(n.title)}</div><div class="notif-sub">${esc(n.sub)}</div></a>`;
+                    return `<div class="notif-row ${isRead ? 'is-read' : 'is-unread'}" data-notif-id="${esc(id)}">
+                      <a class="notif-item" href="${esc(href)}" data-notif-open="${esc(id)}">
+                        <div class="notif-title">${isRead ? '' : '<span class="notif-dot" aria-hidden="true"></span>'}${esc(n.title)}</div>
+                        <div class="notif-sub">${esc(n.sub)}</div>
+                      </a>
+                      ${isRead ? '' : `<button class="notif-mark-btn" type="button" data-notif-mark="${esc(id)}" title="Đánh dấu đã đọc" aria-label="Đánh dấu đã đọc">✓</button>`}
+                    </div>`;
                   }).join('')
                 : '<div class="p-3 muted">Không có thông báo mới.</div>'}
             </div>
@@ -4674,9 +4865,9 @@
         <footer id="page-footer" class="bk-footer">
           <div class="footer-inner">
             <span>BK-LMS · Hệ thống quản lý học tập, Trường Đại học Bách khoa — ĐHQG-HCM</span>
-            <div class="footer-links">
-              <a href="${CTX.root}sitemap.html">Sơ đồ trang (Dev)</a>
-            </div>
+            ${liveSchemaKind === 'official'
+              ? ''
+              : `<div class="footer-links"><a href="${CTX.root}sitemap.html">Sơ đồ trang (Dev)</a></div>`}
           </div>
         </footer>
       </div>
@@ -4846,6 +5037,25 @@
 
   /* ---------- 8. Sự kiện tương tác toàn cục ---------- */
   document.addEventListener('click', (e) => {
+    const readAllBtn = e.target.closest('[data-notif-read-all]');
+    if (readAllBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      markAllNotifsRead();
+      return;
+    }
+    const markBtn = e.target.closest('[data-notif-mark]');
+    if (markBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      markNotifRead(markBtn.dataset.notifMark);
+      return;
+    }
+    const openNotif = e.target.closest('[data-notif-open]');
+    if (openNotif) {
+      markNotifRead(openNotif.dataset.notifOpen);
+    }
+
     const tog = e.target.closest('[data-menu-toggle]');
     if (tog) {
       e.preventDefault();
@@ -4975,7 +5185,7 @@
       if (listEl) {
         const div = document.createElement('div');
         div.className = 'phone-row';
-        div.innerHTML = `<input class="form-control" name="${esc(addRow.dataset.rowName)}" placeholder="${esc(addRow.dataset.rowPh || '')}" style="max-width:460px"><button class="btn btn-link btn-sm text-danger" type="button" data-remove-row>Xóa</button>`;
+        div.innerHTML = `<input class="form-control" name="${esc(addRow.dataset.rowName)}" placeholder="${esc(addRow.dataset.rowPh || '')}"><button class="btn btn-link btn-sm text-danger" type="button" data-remove-row>Xóa</button>`;
         listEl.appendChild(div);
         $('input', div).focus();
       }
@@ -5152,8 +5362,8 @@
     if (e.target.closest('#form-course-create')) syncCourseCreatePreview();
     if (e.target.matches('select[data-switch]')) applySwitch(e.target);
     if (e.target.matches('[data-filter-target]')) applyFilter(e.target.dataset.filterTarget);
-    if (e.target.matches('[data-view-mode]')) { ssSet(VIEW_KEY, e.target.value); mount(); return; }
-    if (e.target.matches('[data-sort-mode]')) { ssSet(SORT_KEY, e.target.value); mount(); return; }
+    if (e.target.matches('[data-view-mode]')) { ssSet(VIEW_KEY, e.target.value); if (apiPageReady) { mountLegacy(); finishApiShell(); } else mount(); return; }
+    if (e.target.matches('[data-sort-mode]')) { ssSet(SORT_KEY, e.target.value); if (apiPageReady) { mountLegacy(); finishApiShell(); } else mount(); return; }
     if (e.target.matches('[data-nav-select]')) {
       const base = e.target.dataset.navSelect;
       const param = e.target.dataset.navParam;

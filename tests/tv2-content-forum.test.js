@@ -542,17 +542,17 @@ test('TV2 student & lecturer screens render live API data cleanly and official m
 
   for (const [role, page, user, search, expected] of [
     ['student', 'course', student, '?c=CO2014_261_A01', /Slide Chương 1[\s\S]*Lịch thi giữa kỳ[\s\S]*Diễn đàn chung/],
-    ['student', 'quizzes', student, '?c=CO2014_261_A01', /form-student-quizzes-filter[\s\S]*sp_TimKiemBaiTapTheoLop/],
-    ['student', 'materials', student, '?c=CO2014_261_A01', /CO2014_261_A01_HL01[\s\S]*ch1\.pdf/],
+    ['student', 'quizzes', student, '?c=CO2014_261_A01', /form-student-quizzes-filter[\s\S]*Quiz 1/],
+    ['student', 'materials', student, '?c=CO2014_261_A01', /Slide Chương 1[\s\S]*ch1\.pdf/],
     ['student', 'announcements', student, '?c=CO2014_261_A01', /Lịch thi giữa kỳ[\s\S]*Phòng B4-205/],
-    ['student', 'forum', student, '?c=CO2014_261_A01', /trg_bai_viet_tac_gia_hop_le[\s\S]*Hỏi về Trigger/],
+    ['student', 'forum', student, '?c=CO2014_261_A01', /tbl-forum-posts[\s\S]*Hỏi về Trigger/],
     ['student', 'forum-post', student, '?c=CO2014_261_A01&f=CO2014_261_A01_FR01&p=FR01_01', /Re: Hỏi về Trigger[\s\S]*form-reply/],
     ['student', 'forum-post-edit', student, '?c=CO2014_261_A01&f=CO2014_261_A01_FR01&p=FR01_01', /form-edit-post[\s\S]*Hỏi về Trigger/],
     ['lecturer', 'course', lecturer, '?c=CO2014_261_A01', /Học liệu \/ thông báo[\s\S]*Slide Chương 1/],
     ['lecturer', 'materials', lecturer, '?c=CO2014_261_A01', /data-delete-material[\s\S]*data-delete-announcement/],
     ['lecturer', 'material-form', lecturer, '?c=CO2014_261_A01&mode=edit&type=material&id=CO2014_261_A01_HL01', /form-material[\s\S]*Slide Chương 1/],
     ['lecturer', 'forum', lecturer, '?c=CO2014_261_A01', /form-new-forum[\s\S]*data-delete-post/],
-    ['lecturer', 'forum-post', lecturer, '?c=CO2014_261_A01&f=CO2014_261_A01_FR01&p=FR01_01', /Xóa chủ đề \(đệ quy\)/],
+    ['lecturer', 'forum-post', lecturer, '?c=CO2014_261_A01&f=CO2014_261_A01_FR01&p=FR01_01', /Xóa chủ đề/],
     ['lecturer', 'forum-post-edit', lecturer, '?c=CO2014_261_A01&f=CO2014_261_A01_FR01&p=FR01_01', /form-edit-post/],
   ]) {
     const res = await renderLivePage(role, page, user, { search, schemaKind: 'official' });

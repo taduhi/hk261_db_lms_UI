@@ -373,7 +373,7 @@ test('TV1 UI renders lecturer/assignments and lecturer/assignment-form and displ
     }
     throw new Error('Unexpected ' + p);
   });
-  assert.match(formUi.body.innerHTML, /Chỉnh sửa bài tập CO2013_261_A01_BT01/);
+  assert.match(formUi.body.innerHTML, /Chỉnh sửa bài tập.*Kiểm tra nhanh SQL Cơ bản/);
   assert.match(formUi.body.innerHTML, /on_tap\.pdf/);
   assert.match(formUi.body.innerHTML, /<select[^>]*name="kind"[^>]*disabled/);
 

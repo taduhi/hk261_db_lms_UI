@@ -503,7 +503,7 @@ test('TV3 UI templates render student/submit, submit-success, quiz-intro, quiz (
       demoOnly: false,
     },
   });
-  assert.match(qIntro.html, /fn_TinhDiemCuoiQuiz/);
+  assert.match(qIntro.html, /Lần cao nhất/);
   assert.match(qIntro.html, /8\.25 \/ 10\.00/);
 
   const qTake = await render('student', 'quiz', student, {
@@ -522,7 +522,7 @@ test('TV3 UI templates render student/submit, submit-success, quiz-intro, quiz (
       throw err;
     },
   });
-  assert.match(qTake.html, /trg_lam_quiz_max_attempts/);
+  assert.match(qTake.html, /số lần làm tối đa/);
   assert.match(qTake.html, /form-quiz-submit/);
   // Simulate submitting quiz over attempt limit -> verify MySQL trigger message shown in #quiz-error
   const mockForm = {
@@ -551,6 +551,6 @@ test('TV3 UI templates render student/submit, submit-success, quiz-intro, quiz (
     },
   }, '?c=CO2013_261_A01&i=CO2013_261_A01_BT02');
   assert.match(lecSub.html, /form-grades/);
-  assert.match(lecSub.html, /saveGradesBatch/);
+  assert.match(lecSub.html, /Lưu điểm/);
   assert.match(lecSub.html, /Nguyễn Huyền Diệu/);
 });

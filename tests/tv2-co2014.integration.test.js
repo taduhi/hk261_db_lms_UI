@@ -21,13 +21,15 @@ function makePool() {
     password: process.env.DB_PASSWORD || '',
     database: testDb,
     dateStrings: true,
+    decimalNumbers: true,
+    allowPublicKeyRetrieval: process.env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL === '1',
     connectionLimit: 5,
   });
 }
 
 test('TV2 & TV6 MySQL integration: SP search, Material/Announcement CRUD, Forum 5*_Goc + recursive delete + Triggers', { skip: skipReason }, async () => {
   const pool = makePool();
-  const config = { kind: 'co2014', dbName: testDb };
+  const config = { kind: 'co2014', database: testDb, demoAck: 'I_UNDERSTAND' };
   const materialDAL = createMaterialDAL(pool, config);
   const announcementDAL = createAnnouncementDAL(pool, config);
   const forumDAL = createForumDAL(pool, config);
@@ -92,7 +94,7 @@ test('TV2 & TV6 MySQL integration: SP search, Material/Announcement CRUD, Forum 
     if (outsider) {
       await assert.rejects(
         () => forumDAL.createPost(forumKey, { title: 'Spam', content: 'Outsider' }, { roleKey: 'student', code: outsider.MSSV }),
-        /không tham gia lớp học phần|Trigger|45000/i
+        /không thuộc lớp của diễn đàn|không tham gia lớp học phần|Trigger|45000/i
       );
     }
 

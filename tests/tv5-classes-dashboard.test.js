@@ -445,6 +445,9 @@ test('TV5 API endpoints enforce admin/role permissions, class access, and CSRF',
     assert.equal(stuDash.json.data.timeline.length, 1);
     const stuNotifs = await stu('/api/notifications');
     assert.ok(stuNotifs.json.data.length >= 2);
+    assert.ok(stuNotifs.json.data.every((n) => typeof n.id === 'string' && n.id.length > 0));
+    assert.ok(stuNotifs.json.data.some((n) => n.type === 'deadline' && /submit\.html|quiz-intro\.html/.test(n.href)));
+    assert.ok(stuNotifs.json.data.some((n) => n.type === 'announcement' && n.href.includes('announcements.html')));
   } finally {
     await new Promise((res) => server.close(res));
   }
@@ -488,7 +491,7 @@ test('TV5 UI templates render admin/dashboard, admin/courses (HAVING), course-cr
   }, '?minSiSo=3');
   assert.match(adminCourses, /form-admin-courses-filter/);
   assert.match(adminCourses, /name="minSiSo"/);
-  assert.match(adminCourses, /sp_ThongKeLopHocTheoSiSo/);
+  assert.match(adminCourses, /Sĩ số tối thiểu/);
   assert.match(adminCourses, /CO2013/);
 
   const lecMembers = await render('lecturer', 'members', lecturer, {
@@ -510,7 +513,7 @@ test('TV5 UI templates render admin/dashboard, admin/courses (HAVING), course-cr
       timeline: [{ maMon: 'CO2013', hocKy: '261', tenLop: 'A01', classCode: 'CO2013_261_A01', tenBaiTap: 'BTL2: Trigger & SP', loai: 'Bài nộp file', hanNop: '2026-12-05', trongSo: 30, trangThai: 'Chưa nộp' }],
     },
   });
-  assert.match(stuCourses, /Mốc thời gian sắp đến hạn/);
+  assert.match(stuCourses, /Mốc thời gian \(1\)/);
   assert.match(stuCourses, /BTL2: Trigger &amp; SP/);
   assert.match(stuCourses, /Nhắc nộp BTL2/);
 
@@ -523,6 +526,84 @@ test('TV5 UI templates render admin/dashboard, admin/courses (HAVING), course-cr
     },
   });
   assert.match(lecCourses, /Bài nộp chờ chấm \(2\)/);
-  assert.match(lecCourses, /sp_ThongKeBaiChoCham/);
+  assert.match(lecCourses, /course-banner pat-0/);
   assert.match(lecCourses, /members\.html/);
+});
+
+test('Notification bell tracks read items per user and updates badge count', async () => {
+  const source = readFileSync(require.resolve('../assets/app.js'), 'utf8');
+  const student = { account: 'dieu.nguyenhuyendieu1009', ho: 'Nguyễn Huyền', ten: 'Diệu', name: 'Nguyễn Huyền Diệu', role: 'Sinh viên', roleKey: 'student', code: '240305', phones: [], status: 'Active', email: 'dieu@example.test' };
+  const events = {};
+  const lsStore = new Map();
+  const makeEl = (id = '') => ({
+    id,
+    textContent: '',
+    dataset: {},
+    classList: {
+      set: new Set(),
+      add(c) { this.set.add(c); },
+      remove(c) { this.set.delete(c); },
+      toggle(c, force) { if (force === undefined) { if (this.set.has(c)) this.set.delete(c); else this.set.add(c); } else if (force) this.set.add(c); else this.set.delete(c); },
+    },
+    remove() {},
+  });
+  const badgeEl = makeEl('notif-badge');
+  const titleEl = makeEl('notif-head-title');
+  const readAllBtn = makeEl('read-all');
+  const body = { dataset: { role: 'student', page: 'courses', root: '../' }, innerHTML: '' };
+  const document = {
+    body,
+    querySelector: (sel) => (sel === '#notif-badge' ? badgeEl : sel === '#notif-head-title' ? titleEl : sel === '[data-notif-read-all]' ? readAllBtn : null),
+    querySelectorAll: () => [],
+    addEventListener: (n, fn) => { (events[n] ||= []).push(fn); },
+  };
+  const window = {
+    localStorage: {
+      getItem: (k) => (lsStore.has(k) ? lsStore.get(k) : null),
+      setItem: (k, v) => { lsStore.set(k, String(v)); },
+      removeItem: (k) => { lsStore.delete(k); },
+    },
+    LMS_API: {
+      request: async (p) => {
+        if (p === '/auth/session') return { user: student, csrfToken: 't', schemaKind: 'official' };
+        if (p === '/notifications') {
+          return [
+            { id: 'n1', type: 'announcement', title: 'Thông báo 1', sub: 'CO1005', href: 'announcements.html?c=CO1005_261_A01' },
+            { id: 'n2', type: 'deadline', title: 'Lab 1', sub: 'CO1005', href: 'submit.html?i=BT01&c=CO1005_261_A01' },
+          ];
+        }
+        if (p === '/my-classes') return [{ subject: 'CO1005', term: '261', name: 'A01', status: 'Đang học', classCount: 3, subjectName: 'Nhập môn Điện toán', teacherName: 'Mai Độc Lập', average: null }];
+        if (p === '/dashboard/student') return { timeline: [] };
+        return {};
+      },
+    },
+  };
+  runInNewContext(source, { document, window, location: { search: '', origin: 'http://127.0.0.1:3087', replace: () => {} }, URL, URLSearchParams, setTimeout, clearTimeout, setInterval, clearInterval, console });
+  await events.DOMContentLoaded[0]();
+
+  assert.match(body.innerHTML, /id="notif-badge">2</);
+  assert.match(body.innerHTML, /data-notif-open="n1"/);
+  assert.match(body.innerHTML, /data-notif-read-all/);
+
+  // Simulate clicking notification n1 -> badge becomes 1 and is saved in localStorage
+  const dispatchClick = (evt) => events.click.forEach((fn) => fn(evt));
+  dispatchClick({
+    target: { closest: (sel) => (sel === '[data-notif-open]' ? { dataset: { notifOpen: 'n1' } } : null) },
+    preventDefault() {},
+    stopPropagation() {},
+    stopImmediatePropagation() {},
+  });
+  assert.equal(badgeEl.textContent, '1');
+  assert.equal(badgeEl.classList.set.has('hidden'), false);
+  assert.ok(lsStore.get('lms_hcmut_notif_read_v1:dieu.nguyenhuyendieu1009').includes('n1'));
+
+  // Simulate clicking "Đánh dấu đã đọc" -> badge hides and shows 0 unread
+  dispatchClick({
+    target: { closest: (sel) => (sel === '[data-notif-read-all]' ? { dataset: {} } : null) },
+    preventDefault() {},
+    stopPropagation() {},
+    stopImmediatePropagation() {},
+  });
+  assert.equal(badgeEl.textContent, '0');
+  assert.equal(badgeEl.classList.set.has('hidden'), true);
 });

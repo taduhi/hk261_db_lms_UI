@@ -23,7 +23,9 @@ function createApp({ pool, config, rootDir = path.resolve(__dirname, '..') } = {
   if (!pool || !config) throw new Error('createApp requires a MySQL pool and validated config.');
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '64kb' }));
+  const jsonSmall = express.json({ limit: '64kb' });
+  const jsonUpload = express.json({ limit: '3mb' });
+  app.use((req, res, next) => (req.path === '/api/files/upload' ? jsonUpload(req, res, next) : jsonSmall(req, res, next)));
   app.use(session({
     name: 'lms.sid', secret: config.sessionSecret, resave: false, saveUninitialized: false, rolling: true,
     cookie: { httpOnly: true, sameSite: 'lax', secure: config.env === 'production', maxAge: config.sessionMaxAgeMs, path: '/' },
@@ -66,6 +68,7 @@ function createApp({ pool, config, rootDir = path.resolve(__dirname, '..') } = {
   app.use('/api', buildApiRouter(express, {
     authDAL, userDAL, subjectDAL, classDAL, gradebookDAL, assignmentDAL, dashboardDAL, submissionQuizDAL,
     materialDAL, announcementDAL, forumDAL,
+    uploadsDir: path.join(rootDir, 'uploads'),
     schemaKind: config.schemaKind || 'demo',
     allowPlaintextSeedPasswords: Boolean(config.allowPlaintextSeedPasswords),
   }));

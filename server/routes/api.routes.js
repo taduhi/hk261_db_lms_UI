@@ -1,7 +1,10 @@
 'use strict';
 
+const path = require('node:path');
+const fs = require('node:fs');
 const { AppError } = require('../errors');
 const { buildAuthRouter, asyncRoute, sendData, csrf } = require('./auth.routes');
+const { MIME_MAP, sanitizeBasename, buildGeneratedFile, resolveUploadedFilePath } = require('../files');
 
 function buildApiRouter(express, deps) {
   const router = express.Router();
@@ -214,7 +217,7 @@ function buildApiRouter(express, deps) {
       }),
       classDAL.listDistinctTerms(),
     ]);
-    sendData(res, { classes, terms, demoOnly: deps.schemaKind !== 'co2014' });
+    sendData(res, { classes, terms, demoOnly: !['co2014', 'official'].includes(deps.schemaKind) });
   }));
 
   router.get('/classes/detail', requireAdmin, asyncRoute(async (req, res) => {
@@ -264,7 +267,7 @@ function buildApiRouter(express, deps) {
       throw new AppError(403, 'FORBIDDEN', 'Chỉ sinh viên xem được mốc thời gian học tập cá nhân.');
     }
     const timeline = await dashboardDAL.getStudentTimeline(req.user.code);
-    sendData(res, { timeline, demoOnly: deps.schemaKind !== 'co2014' });
+    sendData(res, { timeline, demoOnly: !['co2014', 'official'].includes(deps.schemaKind) });
   }));
 
   router.get('/dashboard/lecturer', requireAuth, asyncRoute(async (req, res) => {
@@ -560,6 +563,171 @@ function buildApiRouter(express, deps) {
     const maForum = String(source?.forum || source?.maForum || '').trim();
     if (!maForum) throw new AppError(422, 'VALIDATION_ERROR', 'Thiếu mã diễn đàn (forum).');
     sendData(res, await forumDAL.deletePost({ ...classKey, maForum, maBaiViet: req.params.code }, req.user));
+  }));
+
+  /* ---------- Tệp đính kèm & Học liệu: Tải về & Tải lên ---------- */
+  router.get('/files/download', requireAuth, asyncRoute(async (req, res) => {
+    const classKey = readClassParams(req.query);
+    const ok = await authDAL.checkClassAccess({
+      role: req.user.roleKey, userCode: req.user.code,
+      classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop],
+    });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không có quyền tải tệp của lớp học phần này.');
+
+    const requestedFile = String(req.query.file || '').trim();
+    const safeName = sanitizeBasename(requestedFile);
+    if (!requestedFile || !safeName) {
+      throw new AppError(422, 'VALIDATION_ERROR', 'Tên tệp tải về không hợp lệ.');
+    }
+
+    const courseLabel = `${classKey.maMon} · HK${classKey.hocKy} · ${classKey.tenLop}`;
+    const [assignmentsRes, materialsRes, announcementsRes] = await Promise.all([
+      assignmentDAL?.listByClass ? assignmentDAL.listByClass(classKey, { loaiBaiTap: 'ALL', tuKhoa: '', sapXep: 'HAN_NOP' }) : { items: [] },
+      materialDAL?.listByClass ? materialDAL.listByClass(classKey) : [],
+      announcementDAL?.listByClass ? announcementDAL.listByClass(classKey) : [],
+    ]);
+    const items = assignmentsRes?.items || [];
+    let matchMeta = null;
+
+    const matchName = (entry) => String(entry || '').trim() === requestedFile || sanitizeBasename(entry) === safeName;
+
+    for (const it of items) {
+      if (Array.isArray(it.tepDinhKem) && it.tepDinhKem.some(matchName)) {
+        matchMeta = {
+          title: it.tenBaiTap,
+          category: it.loaiBaiTap === 'QUIZ' ? 'Tệp đính kèm Quiz' : 'Đề bài / Tệp đính kèm bài tập',
+          details: [
+            `Bài tập: ${it.tenBaiTap}`,
+            `Trọng số: ${it.trongSo}% | Hạn nộp: ${it.hanNop || '-'}`,
+            it.moTa ? `Mô tả: ${it.moTa}` : '',
+          ],
+        };
+        break;
+      }
+    }
+
+    if (!matchMeta && Array.isArray(materialsRes)) {
+      for (const m of materialsRes) {
+        if (Array.isArray(m.contents) && m.contents.some(matchName)) {
+          matchMeta = {
+            title: m.title,
+            category: 'Học liệu lớp học',
+            details: [
+              `Tiêu đề học liệu: ${m.title}`,
+              m.teacherName ? `Giảng viên đăng: ${m.teacherName}` : '',
+            ],
+          };
+          break;
+        }
+      }
+    }
+
+    if (!matchMeta && Array.isArray(announcementsRes)) {
+      for (const a of announcementsRes) {
+        if (Array.isArray(a.contents) && a.contents.some(matchName)) {
+          matchMeta = {
+            title: a.title,
+            category: 'Đính kèm thông báo',
+            details: [
+              `Thông báo: ${a.title}`,
+              a.teacherName ? `Giảng viên đăng: ${a.teacherName}` : '',
+            ],
+          };
+          break;
+        }
+      }
+    }
+
+    if (!matchMeta && ['co2014', 'official'].includes(deps.schemaKind) && submissionQuizDAL) {
+      const fileItems = items.filter((it) => it.loaiBaiTap === 'BAI_NOP_FILE');
+      for (const it of fileItems) {
+        if (req.user.roleKey === 'student' && submissionQuizDAL.getFileSubmission) {
+          const subRes = await submissionQuizDAL.getFileSubmission({ ...classKey, maBaiTap: it.maBaiTap }, req.user.code);
+          const contents = subRes?.submission?.contents || [];
+          if (contents.some(matchName)) {
+            matchMeta = {
+              title: `${it.tenBaiTap} — Bài nộp của ${req.user.code}`,
+              category: 'Tệp bài nộp sinh viên',
+              details: [`Bài tập: ${it.tenBaiTap}`, `MSSV: ${req.user.code}`, `Thời gian nộp: ${subRes.submission.thoiGianNop || '-'}`],
+            };
+            break;
+          }
+        } else if ((req.user.roleKey === 'lecturer' || req.user.roleKey === 'admin') && submissionQuizDAL.listFileSubmissionsForGrading) {
+          const gradeRes = await submissionQuizDAL.listFileSubmissionsForGrading({ ...classKey, maBaiTap: it.maBaiTap });
+          const matchedStudent = (gradeRes?.rows || []).find((row) => Array.isArray(row.contents) && row.contents.some(matchName));
+          if (matchedStudent) {
+            matchMeta = {
+              title: `${it.tenBaiTap} — Bài nộp ${matchedStudent.mssv}`,
+              category: 'Tệp bài nộp sinh viên',
+              details: [`Bài tập: ${it.tenBaiTap}`, `Sinh viên: ${matchedStudent.hoTen} (${matchedStudent.mssv})`],
+            };
+            break;
+          }
+        }
+      }
+    }
+
+    if (!matchMeta) {
+      throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy tệp trong dữ liệu lớp học phần này.');
+    }
+
+    const uploadedPath = resolveUploadedFilePath(deps.uploadsDir, classKey, safeName);
+    let buffer;
+    let contentType;
+    if (uploadedPath) {
+      buffer = fs.readFileSync(uploadedPath);
+      const ext = path.extname(safeName).toLowerCase();
+      contentType = MIME_MAP[ext] || 'application/octet-stream';
+    } else {
+      const generated = buildGeneratedFile({
+        filename: safeName,
+        title: matchMeta.title,
+        courseLabel,
+        category: matchMeta.category,
+        details: matchMeta.details,
+      });
+      buffer = generated.buffer;
+      contentType = generated.contentType;
+    }
+
+    const asciiFallback = safeName.replace(/[^\x20-\x7E]/g, '_').replace(/["\\;\r\n]/g, '_');
+    const disposition = req.query.inline === '1' ? 'inline' : 'attachment';
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(safeName)}`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.status(200).send(buffer);
+  }));
+
+  router.post('/files/upload', requireAuth, csrf, asyncRoute(async (req, res) => {
+    const body = req.body || {};
+    const classKey = readClassBodyOrQuery(body);
+    const ok = await authDAL.checkClassAccess({
+      role: req.user.roleKey, userCode: req.user.code,
+      classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop],
+    });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không có quyền tải tệp lên lớp học phần này.');
+    if (!deps.uploadsDir) throw new AppError(503, 'UPLOAD_DISABLED', 'Chưa cấu hình thư mục lưu tệp.');
+
+    const safeName = sanitizeBasename(body.filename);
+    if (!safeName) throw new AppError(422, 'VALIDATION_ERROR', 'Tên tệp không hợp lệ.');
+    const rawBase64 = String(body.contentBase64 || '').trim();
+    if (!rawBase64) throw new AppError(422, 'VALIDATION_ERROR', 'Thiếu nội dung tệp tải lên.');
+
+    const buffer = Buffer.from(rawBase64, 'base64');
+    if (!buffer.length || buffer.length > 2 * 1024 * 1024) {
+      throw new AppError(422, 'VALIDATION_ERROR', 'Dung lượng tệp không hợp lệ (tối đa 2 MB).');
+    }
+
+    const folderName = sanitizeBasename(`${classKey.maMon}_${classKey.hocKy}_${classKey.tenLop}`);
+    const rootResolved = path.resolve(deps.uploadsDir);
+    const targetDir = path.resolve(rootResolved, folderName);
+    const targetFile = path.resolve(targetDir, safeName);
+    if (!targetFile.startsWith(`${rootResolved}${path.sep}`)) {
+      throw new AppError(400, 'BAD_PATH', 'Đường dẫn tệp không hợp lệ.');
+    }
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(targetFile, buffer);
+    sendData(res, { filename: safeName, size: buffer.length }, 201);
   }));
 
   return router;

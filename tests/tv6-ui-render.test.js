@@ -44,7 +44,7 @@ test('TV6 student profile and lecturer landing render server DTOs', async () => 
   const student = { ...admin, role: 'Sinh viên', roleKey: 'student', code: '230001' };
   const profile = await renderPage('student', 'profile', student);
   assert.match(profile.html, /form-profile/);
-  assert.match(profile.html, /TV4/);
+  assert.match(profile.html, /Kết quả học tập/);
   assert.ok(profile.calls.includes('/me'));
   const classes = await renderPage('lecturer', 'courses', { ...admin, roleKey: 'lecturer', role: 'Giảng viên' });
   assert.match(classes.html, /Môn thử/);
