@@ -14,6 +14,21 @@
     classGradebook: null,
     assignmentsData: null,
     assignmentDetail: null,
+    adminClassesData: null,
+    classDetail: null,
+    classMembersData: null,
+    adminDashboard: null,
+    studentTimeline: [],
+    lecturerPending: null,
+    notifications: [],
+    fileSubmissionData: null,
+    quizAttemptsData: null,
+    gradingData: null,
+    courseOverviewData: null,
+    materialsData: null,
+    announcementsData: null,
+    forumsData: null,
+    forumPostData: null,
   };
 
   const $ = (s, r = document) => r.querySelector(s);
@@ -289,6 +304,79 @@
       update: (codeVal, payload) => window.LMS_API.request('/assignments/' + encodeURIComponent(codeVal), { method: 'PUT', body: payload }),
       delete: (subject, term, name, codeVal) =>
         window.LMS_API.request('/assignments/' + encodeURIComponent(codeVal) + '?' + new URLSearchParams({ subject, term, name }), { method: 'DELETE' }),
+    }),
+    CourseClassDAL: Object.freeze({
+      listAllClasses: (filters = {}) => {
+        const qs = new URLSearchParams();
+        if (filters.term) qs.set('term', filters.term);
+        if (filters.status) qs.set('status', filters.status);
+        if (filters.keyword) qs.set('keyword', filters.keyword);
+        if (filters.minSiSo !== undefined && filters.minSiSo !== '') qs.set('minSiSo', String(filters.minSiSo));
+        const q = qs.toString();
+        return window.LMS_API.request('/classes' + (q ? '?' + q : ''));
+      },
+      getClassDetail: (subject, term, name) =>
+        window.LMS_API.request('/classes/detail?' + new URLSearchParams({ subject, term, name })),
+      createClass: (payload) => window.LMS_API.request('/classes', { method: 'POST', body: payload }),
+      updateClass: (payload) => window.LMS_API.request('/classes', { method: 'PATCH', body: payload }),
+      deleteClass: (subject, term, name) =>
+        window.LMS_API.request('/classes?' + new URLSearchParams({ subject, term, name }), { method: 'DELETE' }),
+      listClassMembers: (subject, term, name) =>
+        window.LMS_API.request('/classes/members?' + new URLSearchParams({ subject, term, name })),
+    }),
+    DashboardNotificationDAL: Object.freeze({
+      getAdminStats: () => window.LMS_API.request('/dashboard/admin'),
+      getStudentTimeline: () => window.LMS_API.request('/dashboard/student'),
+      getLecturerPendingGrading: (filters = {}) => {
+        const qs = new URLSearchParams();
+        if (filters.term) qs.set('term', filters.term);
+        if (filters.minPending !== undefined && filters.minPending !== '') qs.set('minPending', String(filters.minPending));
+        const q = qs.toString();
+        return window.LMS_API.request('/dashboard/lecturer' + (q ? '?' + q : ''));
+      },
+      getNotifications: () => window.LMS_API.request('/notifications'),
+    }),
+    SubmissionAndQuizDAL: Object.freeze({
+      getFileSubmission: (subject, term, name, item = '') =>
+        window.LMS_API.request('/submissions/file?' + new URLSearchParams(item ? { subject, term, name, item } : { subject, term, name })),
+      upsertFileSubmission: (payload) => window.LMS_API.request('/submissions/file', { method: 'POST', body: payload }),
+      deleteFileSubmission: (subject, term, name, item) =>
+        window.LMS_API.request('/submissions/file?' + new URLSearchParams({ subject, term, name, item }), { method: 'DELETE' }),
+      listQuizAttempts: (subject, term, name, item = '') =>
+        window.LMS_API.request('/quiz/attempts?' + new URLSearchParams(item ? { subject, term, name, item } : { subject, term, name })),
+      createQuizAttempt: (payload) => window.LMS_API.request('/quiz/attempts', { method: 'POST', body: payload }),
+      getGradingData: (subject, term, name, item = '') =>
+        window.LMS_API.request('/submissions/grading?' + new URLSearchParams(item ? { subject, term, name, item } : { subject, term, name })),
+      saveGradesBatch: (payload) => window.LMS_API.request('/submissions/grade-batch', { method: 'POST', body: payload }),
+    }),
+    MaterialDAL: Object.freeze({
+      listByClass: (subject, term, name) =>
+        window.LMS_API.request('/materials?' + new URLSearchParams({ subject, term, name })),
+      create: (payload) => window.LMS_API.request('/materials', { method: 'POST', body: payload }),
+      update: (codeVal, payload) => window.LMS_API.request('/materials/' + encodeURIComponent(codeVal), { method: 'PUT', body: payload }),
+      delete: (subject, term, name, codeVal) =>
+        window.LMS_API.request('/materials/' + encodeURIComponent(codeVal) + '?' + new URLSearchParams({ subject, term, name }), { method: 'DELETE' }),
+    }),
+    AnnouncementDAL: Object.freeze({
+      listByClass: (subject, term, name) =>
+        window.LMS_API.request('/announcements?' + new URLSearchParams({ subject, term, name })),
+      create: (payload) => window.LMS_API.request('/announcements', { method: 'POST', body: payload }),
+      update: (codeVal, payload) => window.LMS_API.request('/announcements/' + encodeURIComponent(codeVal), { method: 'PUT', body: payload }),
+      delete: (subject, term, name, codeVal) =>
+        window.LMS_API.request('/announcements/' + encodeURIComponent(codeVal) + '?' + new URLSearchParams({ subject, term, name }), { method: 'DELETE' }),
+    }),
+    ForumDAL: Object.freeze({
+      getCourseOverview: (subject, term, name) =>
+        window.LMS_API.request('/course/overview?' + new URLSearchParams({ subject, term, name })),
+      listForums: (subject, term, name, forum = '') =>
+        window.LMS_API.request('/forums?' + new URLSearchParams(forum ? { subject, term, name, forum } : { subject, term, name })),
+      createForum: (payload) => window.LMS_API.request('/forums', { method: 'POST', body: payload }),
+      getPostDetail: (subject, term, name, forum, post) =>
+        window.LMS_API.request('/forums/post?' + new URLSearchParams({ subject, term, name, forum, post })),
+      createPost: (payload) => window.LMS_API.request('/forums/posts', { method: 'POST', body: payload }),
+      updatePost: (codeVal, payload) => window.LMS_API.request('/forums/posts/' + encodeURIComponent(codeVal), { method: 'PATCH', body: payload }),
+      deletePost: (subject, term, name, forum, codeVal) =>
+        window.LMS_API.request('/forums/posts/' + encodeURIComponent(codeVal) + '?' + new URLSearchParams({ subject, term, name, forum }), { method: 'DELETE' }),
     }),
   });
 
@@ -691,7 +779,7 @@
       </aside>`;
   }
 
-  function buildNotifications() { return []; }
+  function buildNotifications() { return Array.isArray(liveData.notifications) ? liveData.notifications : []; }
 
   /* ---------- 5. Đăng nhập & Diễn đàn dùng chung ---------- */
   function renderLoginView() { return renderLiveLogin(); }
@@ -2207,7 +2295,11 @@
         <input id="login-pass" type="password" name="pass" autocomplete="current-password" required>
         <button class="btn btn-primary mt-3 w-100" type="submit">Đăng nhập</button>
       </form>
-    </div><p class="alert alert-info mt-3">Bản thử TV6 · dữ liệu MySQL thử nghiệm, chưa phải CSDL chính thức của nhóm. Tài khoản thử được ghi trong hướng dẫn chạy local.</p></div>`;
+    </div><p class="alert alert-info mt-3">${
+      liveSchemaKind === 'official'
+        ? 'BK-LMS · Đang kết nối trực tiếp CSDL MySQL chính thức (group_project) của nhóm.'
+        : 'Bản thử TV6 · dữ liệu MySQL thử nghiệm, chưa phải CSDL chính thức của nhóm. Tài khoản thử được ghi trong hướng dẫn chạy local.'
+    }</p></div>`;
   }
   function renderLiveProfile() {
     const u = liveSession.user;
@@ -2239,20 +2331,103 @@
   }
   function renderLiveClasses() {
     const isLect = CTX.role === 'lecturer';
+    const rows = liveData.classes || [];
+    const terms = Array.from(new Set(rows.map((c) => c.term))).sort().reverse();
     const heads = isLect
       ? ['Môn học', 'Học kỳ', 'Lớp', 'Sĩ số', 'Trạng thái', 'Thao tác']
-      : ['Môn học', 'Học kỳ', 'Lớp', 'Trạng thái', 'Điểm TB', 'Bảng điểm'];
-    return head(isLect ? 'Các lớp đang dạy' : 'Các lớp của tôi') +
-      card(table(heads, liveData.classes.map(c => {
-        const cc = classKey(c.subject, c.term, c.name);
-        const link = isLect
-          ? btn('Bài tập & Quiz', 'sm', withClass('assignments.html', cc)) + ' ' + btn('Xem bảng điểm', 'sm', withClass('gradebook.html', cc))
-          : btn('Xem bảng điểm', 'sm', withClass('grades.html', cc));
-        return isLect
-          ? [`${code(c.subject)} ${esc(c.subjectName || '')}`, esc(c.term), code(c.name), c.classCount ?? 0, sbadge(c.status), link]
-          : [`${code(c.subject)} ${esc(c.subjectName || '')}`, esc(c.term), code(c.name), sbadge(c.status), fmt(c.average), link];
-      }), { empty: 'Chưa được phân vào lớp nào.' })) +
-      '<p class="muted">Danh sách đọc từ MySQL thử nghiệm. Chọn "Bài tập & Quiz" (TV1) hoặc "Xem bảng điểm" (TV4).</p>';
+      : ['Môn học', 'Học kỳ', 'Lớp', 'Giảng viên', 'Trạng thái', 'Điểm TB', 'Thao tác'];
+    const tableId = isLect ? 'tbl-lect-courses' : 'tbl-student-courses';
+
+    const mainCard = card(
+      `<h2>${isLect ? 'Tổng quan lớp giảng dạy' : 'Tổng quan khóa học của tôi'} (${rows.length})</h2>` +
+        `<div class="filter-bar mb-3">
+          <select data-filter-attr="term" data-filter-target="#${tableId}"><option value="">Tất cả học kỳ</option>${terms.map((t) => `<option value="${esc(t)}">Học kỳ ${esc(t)}</option>`).join('')}</select>
+          <input data-filter-q="#${tableId}" placeholder="Tìm theo mã môn, tên môn, tên lớp...">
+        </div>` +
+        table(
+          heads,
+          rows.map((c) => {
+            const cc = classKey(c.subject, c.term, c.name);
+            const link = isLect
+              ? btn('Vào lớp', 'sm', withClass('course.html', cc)) +
+                ' ' +
+                btn('Thành viên', 'sm', withClass('members.html', cc)) +
+                ' ' +
+                btn('Học liệu', 'sm', withClass('materials.html', cc)) +
+                ' ' +
+                btn('Bài tập & Quiz', 'sm', withClass('assignments.html', cc)) +
+                ' ' +
+                btn('Chấm điểm', 'sm', withClass('submissions.html', cc)) +
+                ' ' +
+                btn('Bảng điểm', 'sm', withClass('gradebook.html', cc))
+              : btn('Vào lớp', 'sm', withClass('course.html', cc)) +
+                ' ' +
+                btn('Bài tập & Quiz', 'sm', withClass('quizzes.html', cc)) +
+                ' ' +
+                btn('Diễn đàn', 'sm', withClass('forum.html', cc)) +
+                ' ' +
+                btn('Xem bảng điểm', 'sm', withClass('grades.html', cc));
+            return {
+              attrs: ` data-term="${esc(c.term)}" data-status="${esc(c.status)}" data-search="${esc(`${cc} ${c.subject} ${c.subjectName || ''} ${c.name} ${c.teacherName || ''}`.toLowerCase())}"`,
+              cells: isLect
+                ? [`${code(c.subject)} ${esc(c.subjectName || '')}`, esc(c.term), code(c.name), c.classCount ?? 0, sbadge(c.status), link]
+                : [`${code(c.subject)} ${esc(c.subjectName || '')}`, esc(c.term), code(c.name), esc(c.teacherName || '—'), sbadge(c.status), fmt(c.average), link],
+            };
+          }),
+          { id: tableId, empty: 'Chưa được phân vào lớp nào.' }
+        ) +
+        `<p class="muted mt-2 mb-0">Danh sách đọc trực tiếp từ MySQL (${isLect ? 'Thành viên TV5 · Bài tập TV1 · Bảng điểm TV4' : 'Timeline TV5 · Bảng điểm TV4'}).</p>`
+    );
+
+    let sideCard = '';
+    if (isLect) {
+      const pending = liveData.lecturerPending || { items: [], totalPending: 0 };
+      const pItems = pending.items || [];
+      sideCard = card(
+        `<h2>Bài nộp chờ chấm (${pending.totalPending || 0})</h2>` +
+          (pItems.length
+            ? pItems
+                .map(
+                  (it) => `<div class="bk-activity-row">
+                    ${actIcon(it.loaiBaiTap === 'QUIZ' ? 'quiz' : 'assign')}
+                    <div class="bk-act-main">
+                      <a class="bk-act-name" href="${withClass('submissions.html?i=' + encodeURIComponent(it.maBaiTap), it.classCode)}">${esc(it.tenBaiTap)}</a>
+                      <div class="bk-act-sub">${esc(it.maMon)} · HK${esc(it.hocKy)} · ${esc(it.tenLop)} · <strong>${it.soBaiChoCham}</strong> bài chờ chấm · Hạn: ${esc(it.hanNop)}</div>
+                    </div>
+                  </div>`
+                )
+                .join('')
+            : '<p class="text-muted mb-0">Không có bài nộp nào đang chờ chấm điểm.</p>') +
+          '<p class="muted mt-2 mb-0">Thống kê bằng Stored Procedure <code>sp_ThongKeBaiChoCham</code> (GROUP BY + HAVING).</p>'
+      );
+    } else {
+      const timeline = liveData.studentTimeline || [];
+      sideCard = card(
+        `<h2>Mốc thời gian sắp đến hạn (${timeline.length})</h2>` +
+          (timeline.length
+            ? timeline
+                .map(
+                  (it) => `<div class="bk-activity-row">
+                    ${actIcon(it.loai === 'Quiz' ? 'quiz' : 'assign')}
+                    <div class="bk-act-main">
+                      <a class="bk-act-name" href="${withClass((it.loai === 'Quiz' ? 'quiz-intro.html?i=' : 'submit.html?i=') + encodeURIComponent(it.maBaiTap), it.classCode)}">${esc(it.tenBaiTap)}</a>
+                      <div class="bk-act-sub">${esc(it.maMon)} · HK${esc(it.hocKy)} · ${esc(it.tenLop)} · Hạn: ${esc(it.hanNop)} (${it.trongSo}%) · ${sbadge(it.trangThai)}</div>
+                    </div>
+                  </div>`
+                )
+                .join('')
+            : '<p class="text-muted mb-0">Không có bài tập hay quiz nào chưa hoàn thành ở các lớp đang học.</p>')
+      );
+    }
+
+    return (
+      head(
+        isLect ? 'Các lớp đang dạy' : 'Các lớp của tôi',
+        isLect
+          ? `Giảng viên ${esc(CTX.session.name)} · Mã GV ${code(CTX.session.code)}`
+          : `Sinh viên ${esc(CTX.session.name)} · MSSV ${code(CTX.session.code)}`
+      ) + `<div class="dash-grid">${mainCard}${sideCard}</div>`
+    );
   }
   function renderLiveStudentGrades() {
     const c = cur();
@@ -2265,8 +2440,9 @@
     const totalW = items.reduce((sum, x) => sum + (Number(x.trongSo) || 0), 0);
     const rows = items.map((it) => {
       const pct = it.diem != null ? `${(Number(it.diem) * 10).toFixed(1)} %` : '—';
+      const itemHref = withClass((it.loai === 'Quiz' ? 'quiz-intro.html?i=' : 'submit.html?i=') + encodeURIComponent(it.maBaiTap), c.code);
       return [
-        `<div class="d-flex align-items-center gap-2">${actIcon(it.loai === 'Quiz' ? 'quiz' : 'assign')}<div><div class="muted" style="font-size:.72rem;text-transform:uppercase">${esc(it.loai)}</div><span class="fw-medium">${esc(it.tenBaiTap)}</span></div></div>`,
+        `<div class="d-flex align-items-center gap-2">${actIcon(it.loai === 'Quiz' ? 'quiz' : 'assign')}<div><div class="muted" style="font-size:.72rem;text-transform:uppercase">${esc(it.loai)}</div><a class="fw-medium" href="${itemHref}">${esc(it.tenBaiTap)}</a></div></div>`,
         `${it.trongSo}%`,
         sbadge(it.trangThai),
         esc(it.thoiGian ?? '—'),
@@ -2426,7 +2602,9 @@
               esc(it.thoiGianDang || '—'),
               esc(it.hanNop || '—'),
               [quizMeta ? esc(quizMeta) : '', attMeta].filter(Boolean).join('<br>') || '—',
-              btn('Sửa', 'sm', withClass('assignment-form.html?mode=edit&i=' + encodeURIComponent(it.maBaiTap), c.code)) +
+              btn('Chấm', 'sm', withClass('submissions.html?i=' + encodeURIComponent(it.maBaiTap), c.code)) +
+                ' ' +
+                btn('Sửa', 'sm', withClass('assignment-form.html?mode=edit&i=' + encodeURIComponent(it.maBaiTap), c.code)) +
                 ' ' +
                 `<button class="btn btn-link btn-sm px-1 text-danger" type="button" data-delete-item="${esc(it.maBaiTap)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-class="${esc(c.code)}">Xóa</button>`,
             ];
@@ -2490,21 +2668,1077 @@
       )
     );
   }
+  function renderLiveAdminDashboard() {
+    const stats = liveData.adminDashboard;
+    if (!stats) {
+      return (
+        head('Bảng điều khiển quản trị', '', btn('Tạo lớp học', 'primary', 'course-create.html') + btn('Tạo người dùng', 'teal', 'user-create.html')) +
+        card(
+          '<h2>Quản lý hệ thống</h2>' +
+            list([
+              '<a href="subjects.html">Quản lý Môn học</a>',
+              '<a href="courses.html">Quản lý Lớp học phần (TV5)</a>',
+              '<a href="users.html">Quản lý Người dùng</a>',
+            ])
+        )
+      );
+    }
+    const topRows = (stats.topClasses || []).map((c) => [
+      code(c.subject),
+      esc(c.term),
+      code(c.name),
+      esc(c.subjectName || c.subject),
+      esc(c.teacherName || c.teacherCode || '—'),
+      c.classCount ?? 0,
+      fmt(c.avgScore),
+      sbadge(c.status),
+    ]);
+    return (
+      head(
+        'Bảng điều khiển quản trị',
+        `<span class="d-inline-flex align-items-center gap-2 mt-1">${brandImg('profile-avatar-img xs', CTX.session.name)}<span>Xin chào, <strong>${esc(CTX.session.name)}</strong> (Mã CB ${code(CTX.session.code)})</span></span>`,
+        btn('Tạo lớp học', 'primary', 'course-create.html') + btn('Tạo người dùng', 'teal', 'user-create.html')
+      ) +
+      `<div class="stats-grid">
+        ${statTile('Môn học', stats.subjects)}
+        ${statTile('Lớp học phần', `${stats.classes} (${stats.activeClasses} đang học)`)}
+        ${statTile('Lượt tham gia', stats.totalEnrollments)}
+        ${statTile('Quản trị viên', stats.admins)}
+        ${statTile('Giảng viên', stats.lecturers)}
+        ${statTile('Sinh viên', stats.students)}
+        ${statTile('Tài khoản bị khóa', stats.inactiveUsers)}
+        ${!stats.demoOnly ? statTile('Bài chờ chấm', stats.pendingSubmissions) : ''}
+      </div>` +
+      `<div class="grid-2">` +
+        card(
+          '<h2>Quản lý danh mục & tài khoản</h2>' +
+            list([
+              '<a class="fw-medium" href="subjects.html">Quản lý Môn học</a> — tạo, cập nhật môn học và quản trị viên quản lý (QUAN_LY_MON)',
+              '<a class="fw-medium" href="courses.html">Quản lý Lớp học phần (TV5)</a> — thống kê theo sĩ số tối thiểu (SP2 <code>HAVING</code>), tạo/sửa/xóa lớp và đồng bộ <code>LOP_HOC.SiSo</code>',
+              '<a class="fw-medium" href="users.html">Quản lý Người dùng</a> — quản lý Quản trị viên, Giảng viên và Sinh viên',
+            ])
+        ) +
+        card(
+          `<h2>Thống kê lớp học phần nổi bật (SP2)</h2>` +
+            table(['Mã môn', 'HK', 'Lớp', 'Môn học', 'Giảng viên', 'Sĩ số', 'Điểm TB', 'Trạng thái'], topRows, {
+              empty: 'Chưa có lớp học phần nào.',
+            }) +
+            '<div class="mt-2"><a href="courses.html">Xem toàn bộ & lọc theo sĩ số →</a></div>'
+        ) +
+      `</div>`
+    );
+  }
+
+  function renderLiveAdminCourses() {
+    const data = liveData.adminClassesData || { classes: [], terms: [], demoOnly: false };
+    const rows = data.classes || [];
+    const terms = data.terms || [];
+    const fTerm = qp('term', '');
+    const fStatus = qp('status', '');
+    const fKeyword = qp('keyword', '');
+    const fMinSiSo = qp('minSiSo', '');
+    const hasFilter = Boolean(fTerm || fStatus || fKeyword || (fMinSiSo !== '' && fMinSiSo !== '0'));
+
+    return (
+      head(
+        'Quản lý Lớp học phần & Thống kê Sĩ số (TV5)',
+        'Thực thể yếu LOP_HOC xác định bởi (MaMon, HocKy, TenLop). Danh sách truy vấn trực tiếp qua Stored Procedure <code>sp_ThongKeLopHocTheoSiSo</code> (GROUP BY + HAVING).',
+        btn('+ Tạo lớp học', 'primary', 'course-create.html')
+      ) +
+      '<div id="courses-error" class="alert alert-danger hidden" role="alert"></div>' +
+      card(
+        `<form id="form-admin-courses-filter" class="filter-bar mb-3">
+          <input name="keyword" value="${esc(fKeyword)}" placeholder="Tìm mã môn, tên môn, tên lớp, giảng viên...">
+          <select name="term">
+            <option value="">Tất cả học kỳ</option>
+            ${terms.map((t) => `<option value="${esc(t)}"${fTerm === t ? ' selected' : ''}>Học kỳ ${esc(t)}</option>`).join('')}
+          </select>
+          <select name="status">
+            <option value="">Mọi trạng thái</option>
+            <option value="Đang học"${fStatus === 'Đang học' ? ' selected' : ''}>Đang học</option>
+            <option value="Đã kết thúc"${fStatus === 'Đã kết thúc' ? ' selected' : ''}>Đã kết thúc</option>
+          </select>
+          <input type="number" name="minSiSo" min="0" step="1" value="${esc(fMinSiSo)}" placeholder="Sĩ số tối thiểu (HAVING)" title="Ngưỡng sĩ số tối thiểu gọi tham số p_MinSiSo trong mệnh đề HAVING" style="max-width:210px">
+          <button class="btn btn-primary btn-sm" type="submit">Lọc (SP2)</button>
+          ${hasFilter ? '<a class="btn btn-link btn-sm" href="courses.html">Đặt lại</a>' : ''}
+        </form>` +
+        table(
+          ['Mã môn', 'Học kỳ', 'Tên lớp', 'Môn học', 'Giảng viên phụ trách', 'Sĩ số (SiSo)', 'Điểm TB lớp', 'Trạng thái', 'Thao tác'],
+          rows.map((c) => {
+            const editQs = new URLSearchParams({ c: c.code, subject: c.subject, term: c.term, name: c.name }).toString();
+            return [
+              code(c.subject),
+              esc(c.term),
+              code(c.name),
+              esc(c.subjectName || c.subject),
+              `${esc(c.teacherName || '—')} (${esc(c.teacherCode || '—')})`,
+              `<strong>${c.classCount}</strong>`,
+              fmt(c.avgScore),
+              sbadge(c.status),
+              btn('Sửa', 'sm', 'course-edit.html?' + editQs) +
+                ' ' +
+                `<button class="btn btn-link btn-sm px-1 text-danger" type="button" data-delete-course="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}">Xóa</button>`,
+            ];
+          }),
+          { id: 'tbl-admin-courses', empty: 'Không tìm thấy lớp học phần nào khớp điều kiện lọc.' }
+        ) +
+        '<p class="muted mt-2 mb-0">Bộ lọc sĩ số tối thiểu truyền tham số <code>p_MinSiSo</code> vào <code>HAVING COUNT(THAM_GIA.MSSV_2) &gt;= p_MinSiSo</code> của <code>sp_ThongKeLopHocTheoSiSo</code>. Cột <code>LOP_HOC.SiSo</code> tự động cập nhật bởi bộ trigger <code>trg_tham_gia_siso_*</code>.</p>'
+      )
+    );
+  }
+
+  function renderLiveAdminCourseCreate() {
+    const lecturers = DB.users.filter((u) => u.roleKey === 'lecturer' || u.role === 'Giảng viên');
+    const students = DB.users.filter((u) => u.roleKey === 'student' || u.role === 'Sinh viên');
+    return (
+      head(
+        'Tạo lớp học phần mới',
+        'LOP_HOC là thực thể yếu của MON_HOC — khóa chính phức hợp (MaMon, HocKy, TenLop). Tự tạo FORUM mặc định và kích hoạt trigger cập nhật SiSo.',
+        '',
+        [['Lớp học', 'courses.html']]
+      ) +
+      '<div id="course-form-error" class="alert alert-danger hidden" role="alert"></div>' +
+      card(
+        `<form id="form-course-create">
+          <div id="step-1">
+            <h2>Bước 1 / 2: Thông tin lớp học</h2>
+            <div class="form-grid">
+              <div class="full">${field('Môn học (MaMon)', `<select name="subject" required>${DB.subjects.map((s) => `<option value="${esc(s.code)}">${esc(s.code)} - ${esc(s.name)}</option>`).join('')}</select>`)}</div>
+              ${field('Học kỳ (HocKy)', '<input name="term" value="261" placeholder="VD: 261" pattern="[A-Za-z0-9_-]{1,20}" required>', 'VD: 261 (HK1 năm học 2026–2027)')}
+              ${field('Tên lớp (TenLop)', '<input name="name" placeholder="VD: A03" pattern="[A-Za-z0-9_-]{1,50}" required>', 'Duy nhất trong cùng (Môn học, Học kỳ)')}
+              ${field('Khóa định danh lớp', '<input name="codePreview" placeholder="VD: CO2013_261_A03" disabled>', 'Xác định bởi bộ 3 (MaMon, HocKy, TenLop)')}
+              ${field('Trạng thái (TrangThai)', '<select name="status"><option value="Đang học" selected>Đang học</option><option value="Đã kết thúc">Đã kết thúc</option></select>')}
+            </div>
+            <div class="form-actions"><a class="btn" href="courses.html">Hủy</a><button class="btn primary" type="button" data-course-next>Tiếp theo →</button></div>
+          </div>
+          <div id="step-2" class="hidden">
+            <h2>Bước 2 / 2: Giảng viên phụ trách & Sinh viên tham gia</h2>
+            <div class="form-grid">
+              ${field('Giảng viên phụ trách', `<select name="teacherCode" required>${lecturers.map((u) => `<option value="${esc(u.code)}">${esc(u.code)} - ${esc(fullName(u))}</option>`).join('')}</select>`, 'Quan hệ phụ trách (1:N): mỗi lớp có đúng một giảng viên')}
+              ${field('Sinh viên tham gia (THAM_GIA)', `<select name="studentCodes" multiple size="6">${students.map((u) => `<option value="${esc(u.code)}">${esc(u.code)} - ${esc(fullName(u))} (${esc(u.status)})</option>`).join('')}</select>`, 'Giữ Ctrl để chọn nhiều sinh viên; Trigger trg_tham_gia_siso_ins sẽ tự cập nhật LOP_HOC.SiSo')}
+            </div>
+            <div class="form-actions">
+              <button class="btn" type="button" data-show="#step-1" data-hide="#step-2">← Quay lại</button>
+              <button class="btn primary" type="submit">Tạo lớp học</button>
+            </div>
+          </div>
+        </form>`
+      )
+    );
+  }
+
+  function renderLiveAdminCourseEdit() {
+    const c = liveData.classDetail;
+    if (!c) {
+      return (
+        head('Chỉnh sửa lớp học', '', '', [['Lớp học', 'courses.html']]) +
+        card('<p class="empty-state">Không tìm thấy lớp học phần cần chỉnh sửa.</p>' + btn('Quay lại danh sách', 'primary', 'courses.html'))
+      );
+    }
+    const lecturers = DB.users.filter((u) => u.roleKey === 'lecturer' || u.role === 'Giảng viên');
+    const students = DB.users.filter((u) => u.roleKey === 'student' || u.role === 'Sinh viên');
+    const enrolledSet = new Set(c.studentCodes || []);
+    return (
+      head(
+        `Chỉnh sửa lớp ${c.subject} · HK${c.term} · ${c.name}`,
+        meta([
+          ['Mã môn', code(c.subject)],
+          ['Học kỳ', esc(c.term)],
+          ['Tên lớp', code(c.name)],
+          ['Sĩ số (LOP_HOC.SiSo)', c.classCount ?? enrolledSet.size],
+        ]),
+        '',
+        [['Lớp học', 'courses.html']]
+      ) +
+      '<div id="course-form-error" class="alert alert-danger hidden" role="alert"></div>' +
+      card(
+        `<form id="form-course-edit" data-code="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}">
+          ${field('Môn học (MaMon)', `<input value="${esc(c.subject)} - ${esc(c.subjectName || c.subject)}" disabled>`, 'Thuộc khóa chính phức hợp (MaMon, HocKy, TenLop)')}
+          ${field('Học kỳ (HocKy)', `<input value="${esc(c.term)}" disabled>`)}
+          ${field('Tên lớp (TenLop)', `<input value="${esc(c.name)}" disabled>`)}
+          ${field('Trạng thái (TrangThai)', `<select name="status"><option value="Đang học"${c.status === 'Đang học' ? ' selected' : ''}>Đang học</option><option value="Đã kết thúc"${c.status === 'Đã kết thúc' ? ' selected' : ''}>Đã kết thúc</option></select>`)}
+          ${field('Giảng viên phụ trách', `<select name="teacherCode" required>${lecturers.map((u) => `<option value="${esc(u.code)}"${u.code === c.teacherCode ? ' selected' : ''}>${esc(u.code)} - ${esc(fullName(u))}</option>`).join('')}</select>`)}
+          ${field('Sinh viên tham gia (THAM_GIA)', `<select name="studentCodes" multiple size="6">${students.map((u) => `<option value="${esc(u.code)}"${enrolledSet.has(u.code) ? ' selected' : ''}>${esc(u.code)} - ${esc(fullName(u))} (${esc(u.status)})</option>`).join('')}</select>`, 'Giữ Ctrl để thêm hoặc gỡ sinh viên; Trigger trg_tham_gia_siso_ins/del sẽ tự đồng bộ SiSo')}
+          <div class="form-actions"><a class="btn" href="courses.html">Hủy</a><button class="btn primary" type="submit">Lưu thay đổi</button></div>
+        </form>`
+      )
+    );
+  }
+
+  function renderLiveLecturerMembers() {
+    const c = cur();
+    const data = liveData.classMembersData || { members: [] };
+    const members = data.members || [];
+    return (
+      courseHead() +
+      tabs('members') +
+      card(
+        `<h2>Danh sách sinh viên tham gia (${members.length})</h2>` +
+          table(
+            ['MSSV', 'Họ và tên', 'Email', 'Số điện thoại', 'Trạng thái', 'Điểm TB lớp', ''],
+            members.map((m) => [
+              code(m.mssv),
+              esc(m.hoTen),
+              esc(m.email || '—'),
+              (m.phones || []).length ? m.phones.map(esc).join('<br>') : '—',
+              sbadge(m.status),
+              fmt(m.diemTrungBinh),
+              btn('Xem điểm', 'sm', withClass('grade-detail.html?s=' + encodeURIComponent(m.mssv), c.code)),
+            ]),
+            { empty: 'Lớp học phần chưa có sinh viên tham gia.' }
+          ) +
+          '<p class="muted mt-2 mb-0">Danh sách thành viên đọc trực tiếp từ <code>THAM_GIA</code> kết nối <code>SINH_VIEN</code>, <code>NGUOI_DUNG</code>, <code>SO_DIEN_THOAI</code> (TV5).</p>'
+      )
+    );
+  }
+
+  function renderLiveStudentSubmit() {
+    const c = cur();
+    const data = liveData.fileSubmissionData || { assignment: null, submission: null, demoOnly: false };
+    if (data.demoOnly) {
+      return courseHead() + tabs('quizzes') + card('<p class="alert alert-warning mb-0">Chế độ <code>lms_tv6_demo</code> chưa có bảng BAI_TAP / NOP_BAI. Chạy với bản sao CO2014 để sử dụng chức năng Nộp bài (TV3).</p>');
+    }
+    const a = data.assignment;
+    if (!a) {
+      return courseHead() + tabs('quizzes') + card('<p class="empty-state">Lớp học phần chưa có bài tập nộp file nào.</p>');
+    }
+    const sub = data.submission || { trangThaiNop: 'Chưa nộp', thoiGianNop: null, diemSo: null, contents: [] };
+    const done = sub.trangThaiNop !== 'Chưa nộp';
+    const graded = sub.diemSo != null;
+    const isActive = c.status === 'Đang học';
+    const statusCellClass = done ? 'cell-ok' : 'cell-warn';
+    const timeCellClass = sub.trangThaiNop === 'Nộp trễ' ? 'cell-late' : '';
+    const attHtml = a.tepDinhKem && a.tepDinhKem.length
+      ? `<div class="mt-2"><strong>Tệp đính kèm đề bài (TEP_BAI_TAP):</strong> ${a.tepDinhKem.map((f) => `<span class="badge bg-light text-dark border me-1">${esc(f)}</span>`).join('')}</div>`
+      : '';
+
+    return (
+      head(`${actIcon('assign')} ${esc(a.tenBaiTap)}`, `Lớp ${code(classLabel(c))} · ${sbadge(c.status)}`, '', [['Bảng điểm', withClass('grades.html', c.code)]]) +
+      '<div id="submit-error" class="alert alert-danger hidden" role="alert"></div>' +
+      `<div class="bk-info-box">
+        <div class="bk-dates">
+          <div><strong>Thời gian đăng:</strong> ${esc(a.thoiGianDang)}</div>
+          <div><strong>Hạn nộp:</strong> ${esc(a.hanNop)} · <strong>Trọng số:</strong> ${a.trongSo}%</div>
+        </div>
+        <hr>
+        <p class="mb-0" style="white-space:pre-wrap">${esc(a.moTa)}</p>
+        ${attHtml}
+      </div>` +
+      `<div class="actions mb-3">
+        ${isActive
+          ? `<button class="btn btn-primary" type="button" data-show="#submit-form-card">${done ? 'Sửa bài làm' : 'Thêm bài nộp'}</button>`
+          : '<button class="btn btn-secondary" type="button" data-show="#submit-form-card">Lớp đã kết thúc (Thử nộp để kiểm tra Trigger)</button>'}
+        ${done && !graded && isActive
+          ? `<button class="btn btn-danger" type="button" data-remove-submission="${esc(a.maBaiTap)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-class="${esc(c.code)}">Loại bỏ bài nộp</button>`
+          : ''}
+        ${btn('Xem bảng điểm lớp', '', withClass('grades.html', c.code))}
+      </div>` +
+      `<h2 class="h3 mb-2" style="color:var(--bk-cobalt)">Trạng thái bài nộp (NOP_BAI)</h2>
+      <table class="bk-status-table mb-4">
+        <tbody>
+          <tr><th>Mã bài tập</th><td>${code(a.maBaiTap)} · Trọng số ${a.trongSo}%</td></tr>
+          <tr><th>Trạng thái nộp</th><td class="${statusCellClass}">${esc(sub.trangThaiNop)}</td></tr>
+          <tr><th>Trạng thái chấm điểm</th><td class="${graded ? 'cell-ok' : ''}">${graded ? `Đã chấm điểm (${fmt(sub.diemSo)} / 10.00)` : 'Chưa chấm điểm'}</td></tr>
+          <tr><th>Tình trạng hạn nộp</th><td class="${timeCellClass}">${sub.trangThaiNop === 'Nộp trễ' ? 'Bài tập đã nộp muộn sau Hạn nộp' : done ? 'Đã nộp đúng hạn' : `Hạn nộp: ${esc(a.hanNop)}`}</td></tr>
+          <tr><th>Thời gian nộp</th><td>${esc(sub.thoiGianNop ?? '—')}</td></tr>
+          <tr><th>Nội dung bài nộp (NOI_DUNG_BAI_NOP)</th><td>${sub.contents.length ? sub.contents.map(esc).join('<br>') : '—'}</td></tr>
+        </tbody>
+      </table>` +
+      `<section class="card${done && isActive ? ' hidden' : ''}" id="submit-form-card"><div class="card-body">
+        <h2>${done ? 'Cập nhật bài nộp' : 'Nộp bài tập file'}</h2>
+        <form id="form-file-submit" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-item="${esc(a.maBaiTap)}">
+          ${field('Nội dung bài nộp (đa trị)', multiTextRows('sub-content-list', 'subContent[]', sub.contents, 'VD: 240305_BTL2_Report.pdf hoặc liên kết bài nộp', false), 'Lưu nhiều mục vào bảng NOI_DUNG_BAI_NOP (Trigger trg_nop_bai_hop_le kiểm tra hợp lệ)')}
+          ${field('Chọn tệp từ máy (tùy chọn)', '<input type="file" name="file" multiple>', 'Tên tệp đã chọn sẽ được thêm vào danh sách NOI_DUNG_BAI_NOP')}
+          <p class="muted">Lưu ý: nộp sau Hạn nộp (${esc(a.hanNop)}) sẽ tự động ghi nhận trạng thái "Nộp trễ".</p>
+          <div class="form-actions">
+            ${done ? '<button class="btn" type="button" data-hide="#submit-form-card">Hủy</button>' : ''}
+            <button class="btn primary" type="submit">${done ? 'Lưu thay đổi' : 'Nộp bài'}</button>
+          </div>
+        </form>
+      </div></section>`
+    );
+  }
+
+  function renderLiveStudentSubmitSuccess() {
+    const c = cur();
+    const data = liveData.fileSubmissionData || { assignment: null, submission: null, demoOnly: false };
+    const a = data.assignment;
+    const sub = data.submission;
+    if (!a || !sub) {
+      return courseHead() + card('<p class="empty-state">Không tìm thấy thông tin bài nộp.</p>' + btn('Về bảng điểm', 'primary', withClass('grades.html', c.code)));
+    }
+    return (
+      head(`${actIcon('assign')} Nộp bài thành công`, esc(a.tenBaiTap), '', [['Bảng điểm', withClass('grades.html', c.code)]]) +
+      `<div class="alert alert-success" role="status">Bài nộp của bạn đã được lưu trực tiếp vào MySQL (<code>NOP_BAI</code> &amp; <code>NOI_DUNG_BAI_NOP</code>) và đồng bộ tới giảng viên phụ trách.</div>` +
+      `<table class="bk-status-table mb-3"><tbody>
+        <tr><th>Mã bài tập</th><td>${code(a.maBaiTap)}</td></tr>
+        <tr><th>Trạng thái nộp</th><td class="${sub.trangThaiNop === 'Nộp trễ' ? 'cell-late' : 'cell-ok'}">${esc(sub.trangThaiNop)}</td></tr>
+        <tr><th>Thời gian nộp</th><td>${esc(sub.thoiGianNop ?? '—')}</td></tr>
+        <tr><th>Nội dung bài nộp</th><td>${sub.contents.length ? sub.contents.map(esc).join('<br>') : '—'}</td></tr>
+        <tr><th>Hạn nộp</th><td>${esc(a.hanNop)}</td></tr>
+      </tbody></table>` +
+      `<div class="actions">${btn('Xem trạng thái bài nộp', 'primary', withClass('submit.html?i=' + encodeURIComponent(a.maBaiTap), c.code))}${btn('Về bảng điểm lớp', '', withClass('grades.html', c.code))}</div>`
+    );
+  }
+
+  function renderLiveStudentQuizIntro() {
+    const c = cur();
+    const data = liveData.quizAttemptsData || { quiz: null, attempts: [], diemCuoi: null, attemptsLeft: 0, demoOnly: false };
+    if (data.demoOnly) {
+      return courseHead() + tabs('quizzes') + card('<p class="alert alert-warning mb-0">Chế độ <code>lms_tv6_demo</code> chưa có bảng QUIZ / LAM_QUIZ và Function 2.4. Chạy với bản sao CO2014 để làm Quiz (TV3).</p>');
+    }
+    const q = data.quiz;
+    if (!q) {
+      return courseHead() + tabs('quizzes') + card('<p class="empty-state">Lớp học phần chưa có bài Quiz nào.</p>');
+    }
+    const attempts = data.attempts || [];
+    const attemptsLeft = Number(data.attemptsLeft ?? 0);
+    const isActive = c.status === 'Đang học';
+    const justDone = qp('done') === '1';
+    const attHtml = q.tepDinhKem && q.tepDinhKem.length
+      ? `<div class="mt-2"><strong>Tệp đính kèm đề bài:</strong> ${q.tepDinhKem.map((f) => `<span class="badge bg-light text-dark border me-1">${esc(f)}</span>`).join('')}</div>`
+      : '';
+
+    return (
+      head(
+        `${actIcon('quiz')} ${esc(q.tenBaiTap)}`,
+        meta([['Mã bài tập', code(q.maBaiTap)], ['Trọng số', `${q.trongSo}%`], ['Thời gian đăng', esc(q.thoiGianDang)], ['Hạn nộp', esc(q.hanNop)]]),
+        '',
+        [['Bảng điểm', withClass('grades.html', c.code)]]
+      ) +
+      (justDone ? `<div class="alert alert-success" role="status">Đã lưu lượt làm bài vào MySQL (<code>LAM_QUIZ</code>)! Điểm tổng hợp từ <code>fn_TinhDiemCuoiQuiz</code>: <strong>${fmt(data.diemCuoi)} / 10.00</strong>.</div>` : '') +
+      `<div class="bk-info-box">
+        <div class="bk-dates">
+          <div><strong>Thời gian đăng:</strong> ${esc(q.thoiGianDang)}</div>
+          <div><strong>Hạn nộp:</strong> ${esc(q.hanNop)} · <strong>Trọng số:</strong> ${q.trongSo}%</div>
+        </div>
+        <hr>
+        <p class="mb-2" style="white-space:pre-wrap">${esc(q.moTa)}</p>
+        ${attHtml}
+        <div class="muted mt-2">
+          • Thời lượng: <strong>${q.thoiLuong > 0 ? q.thoiLuong + ' phút' : 'Không giới hạn'}</strong><br>
+          • Số lần làm tối đa: <strong>${q.soLanLamToiDa}</strong> (đã làm ${attempts.length} lần, còn ${attemptsLeft} lần)<br>
+          • Cách tính điểm (<code>fn_TinhDiemCuoiQuiz</code>): <strong>${esc(q.cachTinhDiem)}</strong>
+        </div>
+      </div>` +
+      `<div class="actions mb-3">${
+        attemptsLeft > 0 && isActive
+          ? btn(attempts.length > 0 ? 'Làm lại bài kiểm tra' : 'Bắt đầu làm bài', 'primary', withClass('quiz.html?i=' + encodeURIComponent(q.maBaiTap), c.code))
+          : btn(!isActive ? 'Lớp đã kết thúc (Thử làm để kiểm tra Trigger)' : 'Đã hết lượt (Thử làm để kiểm tra Trigger)', '', withClass('quiz.html?i=' + encodeURIComponent(q.maBaiTap), c.code))
+      }${btn('Xem bảng điểm lớp', '', withClass('grades.html', c.code))}</div>` +
+      card(
+        `<h2>Lịch sử các lần làm bài (LAM_QUIZ)</h2>` +
+          (attempts.length
+            ? table(
+                ['Lần làm thứ', 'Thời gian bắt đầu', 'Nội dung bài làm', 'Điểm số'],
+                attempts.map((a) => [a.lanLamThu, esc(a.thoiGianBatDau), esc(a.noiDungBaiLam), fmt(a.diemSo)])
+              ) + `<div class="mt-2"><strong>Điểm tổng hợp từ <code>fn_TinhDiemCuoiQuiz</code> (${esc(q.cachTinhDiem)}): ${fmt(data.diemCuoi)} / 10.00</strong></div>`
+            : '<p class="text-muted mb-0">Bạn chưa thực hiện lần làm bài nào cho quiz này.</p>')
+      )
+    );
+  }
+
+  function renderLiveStudentQuiz() {
+    const c = cur();
+    const data = liveData.quizAttemptsData || { quiz: null, attempts: [], attemptsLeft: 0, demoOnly: false };
+    if (data.demoOnly) {
+      return courseHead() + card('<p class="alert alert-warning mb-0">Chế độ <code>lms_tv6_demo</code> chưa có bảng QUIZ / LAM_QUIZ.</p>');
+    }
+    const q = data.quiz;
+    if (!q) {
+      return courseHead() + card('<p class="empty-state">Không tìm thấy bài Quiz.</p>');
+    }
+    const attempts = data.attempts || [];
+    const attemptsLeft = Number(data.attemptsLeft ?? 0);
+    const isActive = c.status === 'Đang học';
+    const startedAt = nowStr() + ':00';
+
+    return (
+      head(
+        `${actIcon('quiz')} ${esc(q.tenBaiTap)}`,
+        meta([['Mã bài tập', code(q.maBaiTap)], ['Lần làm tiếp theo', attempts.length + 1], ['Giới hạn', `${attempts.length} / ${q.soLanLamToiDa}`], ['Hạn nộp', esc(q.hanNop)]]),
+        '',
+        [['Chi tiết quiz', withClass('quiz-intro.html?i=' + encodeURIComponent(q.maBaiTap), c.code)]]
+      ) +
+      '<div id="quiz-error" class="alert alert-danger hidden" role="alert"></div>' +
+      (attemptsLeft <= 0 || !isActive
+        ? `<div class="alert alert-warning" role="alert">${!isActive ? 'Lớp học phần đã kết thúc.' : `Bạn đã đạt số lần làm tối đa (${q.soLanLamToiDa} lần).`} Khi bấm nộp bài, Trigger MySQL <code>trg_lam_quiz_max_attempts</code> sẽ chặn và trả lỗi <code>SIGNAL SQLSTATE 45000</code>.</div>`
+        : '') +
+      (q.thoiLuong > 0
+        ? card(`<h2>Thời gian còn lại</h2><span class="timer" data-countdown data-seconds="${q.thoiLuong * 60}" data-auto-submit="#form-quiz-submit">${String(q.thoiLuong).padStart(2, '0')}:00</span>`)
+        : card('<h2>Thời gian</h2><p class="mb-0">Không giới hạn thời lượng (<code>ThoiLuong = 0</code>)</p>')) +
+      card(
+        `<h2>Đề bài Quiz (MoTa)</h2><p style="white-space:pre-wrap" class="mb-0">${esc(q.moTa)}</p>` +
+          (q.tepDinhKem && q.tepDinhKem.length ? `<div class="mt-2 muted">Tệp đính kèm: ${q.tepDinhKem.map(esc).join(', ')}</div>` : '')
+      ) +
+      card(
+        `<form id="form-quiz-submit" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-item="${esc(q.maBaiTap)}">
+          <h2>Bài làm của bạn (LAM_QUIZ)</h2>
+          <input type="hidden" name="startedAt" value="${esc(startedAt)}">
+          ${field('Nội dung bài làm', '<textarea name="answer" rows="5" required placeholder="Nhập câu trả lời của bạn (VD: 1A-2C-3B-4D)..."></textarea>')}
+          <div class="form-actions"><a class="btn" href="${withClass('quiz-intro.html?i=' + encodeURIComponent(q.maBaiTap), c.code)}">Hủy</a><button class="btn primary" type="submit">Kết thúc &amp; Nộp bài</button></div>
+        </form>`
+      )
+    );
+  }
+
+  function renderLiveLecturerSubmissions() {
+    const c = cur();
+    const data = liveData.gradingData || { items: [], selected: null, rows: [], demoOnly: false };
+    if (data.demoOnly) {
+      return courseHead() + tabs('submissions') + card('<p class="alert alert-warning mb-0">Chế độ <code>lms_tv6_demo</code> chưa có bảng BAI_TAP / NOP_BAI / LAM_QUIZ. Chạy với bản sao CO2014 để chấm điểm (TV3).</p>');
+    }
+    const items = data.items || [];
+    const selected = data.selected;
+    const rows = data.rows || [];
+    if (!items.length || !selected) {
+      return courseHead() + tabs('submissions') + card('<p class="empty-state">Lớp chưa có bài tập hoặc quiz nào để chấm điểm.</p>');
+    }
+    const isQuiz = selected.loaiBaiTap === 'QUIZ';
+
+    return (
+      courseHead() +
+      tabs('submissions') +
+      head(
+        'Chấm điểm bài nộp & Quiz (TV3)',
+        meta([
+          ['Bài tập', esc(selected.tenBaiTap)],
+          ['Mã', code(selected.maBaiTap)],
+          ['Loại', esc(selected.loaiLabel)],
+          ['Trọng số', `${selected.trongSo}%`],
+          ['Hạn nộp', esc(selected.hanNop)],
+        ])
+      ) +
+      '<div id="grading-error" class="alert alert-danger hidden" role="alert"></div>' +
+      `<div class="filter-bar mb-3"><label class="muted mb-0">Chọn bài cần chấm:</label><select data-nav-select="${withClass('submissions.html', c.code)}" data-nav-param="i">${items
+        .map((it) => `<option value="${esc(it.maBaiTap)}"${it.maBaiTap === selected.maBaiTap ? ' selected' : ''}>${esc(it.maBaiTap)} — ${esc(it.tenBaiTap)} (${esc(it.loaiLabel)}, ${it.trongSo}%)</option>`)
+        .join('')}</select></div>` +
+      card(
+        `<form id="form-grades" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-item="${esc(selected.maBaiTap)}">${table(
+          isQuiz
+            ? ['MSSV', 'Họ và tên', 'Trạng thái', 'Số lượt (LAM_QUIZ)', 'Lần làm gần nhất', 'Điểm cuối (fn_TinhDiemCuoiQuiz)', 'Nhập/Sửa điểm (0–10)', '']
+            : ['MSSV', 'Họ và tên', 'Trạng thái nộp', 'Thời gian nộp', 'Nội dung bài nộp (NOI_DUNG_BAI_NOP)', 'Điểm (0–10)', ''],
+          rows.map((st) => {
+            if (isQuiz) {
+              const last = st.latestAttempt;
+              const summaryText = last
+                ? `${esc(last.thoiGianBatDau)} — ${esc(last.noiDungBaiLam.slice(0, 38))}${last.noiDungBaiLam.length > 38 ? '…' : ''}`
+                : '—';
+              const inputVal = last && last.diemSo != null ? last.diemSo : (st.diemCuoi != null ? st.diemCuoi : '');
+              return [
+                code(st.mssv),
+                esc(st.hoTen),
+                sbadge(st.trangThai),
+                `${st.attemptsCount} / ${st.maxAttempts}`,
+                summaryText,
+                `<strong>${fmt(st.diemCuoi)}</strong>`,
+                `<input type="number" name="grade_${esc(st.mssv)}" data-grade-mssv="${esc(st.mssv)}" min="0" max="10" step="0.01" value="${esc(inputVal)}" style="width:104px">`,
+                btn('Chi tiết', 'sm', withClass('grade-detail.html?s=' + encodeURIComponent(st.mssv), c.code)),
+              ];
+            }
+            return [
+              code(st.mssv),
+              esc(st.hoTen),
+              sbadge(st.trangThaiNop),
+              esc(st.thoiGianNop ?? '—'),
+              st.contents && st.contents.length ? st.contents.map(esc).join('<br>') : '—',
+              `<input type="number" name="grade_${esc(st.mssv)}" data-grade-mssv="${esc(st.mssv)}" min="0" max="10" step="0.01" value="${st.diemSo != null ? esc(st.diemSo) : ''}" style="width:104px">`,
+              btn('Chi tiết', 'sm', withClass('grade-detail.html?s=' + encodeURIComponent(st.mssv), c.code)),
+            ];
+          }),
+          { empty: 'Lớp chưa có sinh viên.' }
+        )}
+        <p class="muted mt-2">Lưu điểm hàng loạt gọi <code>saveGradesBatch</code> (đúng ràng buộc <code>chk_nop_bai_thoi_gian</code> khi chấm SV 'Chưa nộp'), tự động kích hoạt bộ trigger TV4 cập nhật <code>THAM_GIA.DiemTrungBinh</code>.</p>
+        <div class="form-actions"><button class="btn primary" type="submit">Lưu điểm</button> ${btn('Xem bảng điểm lớp', '', withClass('gradebook.html', c.code))}</div></form>`
+      )
+    );
+  }
+
+  /* ---------- TV2 (Nhân): Lớp học, Học liệu, Thông báo, Bài tập SV & Diễn đàn ---------- */
+  function renderLiveCourseOverview() {
+    const c = cur();
+    const isLect = CTX.role === 'lecturer';
+    const data = liveData.courseOverviewData || { announcements: [], materials: [], assignments: [], forums: [], totalWeight: 0, demoOnly: false };
+    const anns = data.announcements || [];
+    const mats = data.materials || [];
+    const items = data.assignments || [];
+    const forums = data.forums || [];
+
+    const topActions = isLect
+      ? `<div class="actions">
+          ${btn('+ Học liệu / thông báo', 'primary', withClass('material-form.html', c.code))}
+          ${btn('+ Bài tập / quiz', 'teal', withClass('assignment-form.html', c.code))}
+          ${btn('Chấm điểm', '', withClass('submissions.html', c.code))}
+          ${btn('Bảng điểm lớp', '', withClass('gradebook.html', c.code))}
+          ${btn('Diễn đàn', '', withClass('forum.html', c.code))}
+        </div>`
+      : `<div class="actions">
+          ${btn('Học liệu', '', withClass('materials.html', c.code))}
+          ${btn('Thông báo', '', withClass('announcements.html', c.code))}
+          ${btn('Bài tập & Quiz', 'primary', withClass('quizzes.html', c.code))}
+          ${btn('Diễn đàn', 'teal', withClass('forum.html', c.code))}
+          ${btn('Điểm số', '', withClass('grades.html', c.code))}
+        </div>`;
+
+    return (
+      courseHead() +
+      tabs('course') +
+      (data.demoOnly
+        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng nội dung lớp học (HOC_LIEU, THONG_BAO, BAI_TAP, FORUM). Hãy chạy với CSDL CO2014 / group_project.</p>'
+        : '') +
+      `<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+        ${topActions}
+        <button class="btn btn-link btn-sm" type="button" data-toggle-all-sections>Thu gọn toàn bộ</button>
+      </div>` +
+      `<section class="bk-section">
+        <div class="bk-section-head" data-toggle-section><span class="bk-chevron">▾</span><h3 class="bk-section-title">Chung &amp; Thông báo (${anns.length})</h3></div>
+        <div class="bk-section-body">
+          ${anns.length
+            ? anns
+                .map(
+                  (a) => `<div class="bk-activity-row">
+                    ${actIcon('announce')}
+                    <div class="bk-act-main">
+                      <strong>${esc(a.title)}</strong> ${code(a.code)}
+                      <div class="bk-act-sub">${(a.contents || []).map(esc).join(' · ')}</div>
+                    </div>
+                    ${isLect ? btn('Sửa', 'sm', withClass(`material-form.html?mode=edit&type=announcement&id=${encodeURIComponent(a.code)}`, c.code)) : ''}
+                  </div>`
+                )
+                .join('')
+            : '<p class="text-muted my-2">Chưa có thông báo nào.</p>'}
+        </div>
+      </section>` +
+      `<section class="bk-section">
+        <div class="bk-section-head" data-toggle-section><span class="bk-chevron">▾</span><h3 class="bk-section-title">Học liệu (${mats.length})</h3></div>
+        <div class="bk-section-body">
+          ${mats.length
+            ? mats
+                .map(
+                  (m) => `<div class="bk-activity-row">
+                    ${actIcon('material')}
+                    <div class="bk-act-main">
+                      <strong>${esc(m.title)}</strong> ${code(m.code)}
+                      <div class="bk-act-sub">${(m.contents || []).map(esc).join(' · ')}</div>
+                    </div>
+                    ${isLect ? btn('Sửa', 'sm', withClass(`material-form.html?mode=edit&type=material&id=${encodeURIComponent(m.code)}`, c.code)) : ''}
+                  </div>`
+                )
+                .join('')
+            : '<p class="text-muted my-2">Chưa có học liệu nào.</p>'}
+        </div>
+      </section>` +
+      `<section class="bk-section">
+        <div class="bk-section-head" data-toggle-section><span class="bk-chevron">▾</span><h3 class="bk-section-title">Bài tập &amp; Quiz (${items.length} · Tổng trọng số ${Number(data.totalWeight ?? 0)}%)</h3></div>
+        <div class="bk-section-body">
+          ${items.length
+            ? items
+                .map((it) => {
+                  const isQuiz = it.loaiBaiTap === 'QUIZ';
+                  const href = isLect
+                    ? withClass('submissions.html?i=' + encodeURIComponent(it.maBaiTap), c.code)
+                    : withClass((isQuiz ? 'quiz-intro.html?i=' : 'submit.html?i=') + encodeURIComponent(it.maBaiTap), c.code);
+                  return `<div class="bk-activity-row">
+                    ${actIcon(isQuiz ? 'quiz' : 'assign')}
+                    <div class="bk-act-main">
+                      <a class="bk-act-name" href="${href}">${esc(it.tenBaiTap)}</a> ${code(it.maBaiTap)}
+                      <div class="bk-act-sub">${esc(it.loaiLabel || (isQuiz ? 'Quiz' : 'Bài nộp file'))} · Trọng số: <strong>${it.trongSo}%</strong> · Hạn nộp: ${esc(it.hanNop)}</div>
+                    </div>
+                    ${isLect
+                      ? btn('Chấm', 'sm', withClass('submissions.html?i=' + encodeURIComponent(it.maBaiTap), c.code)) +
+                        ' ' +
+                        btn('Sửa', 'sm', withClass('assignment-form.html?mode=edit&i=' + encodeURIComponent(it.maBaiTap), c.code))
+                      : btn('Mở', 'sm', href)}
+                  </div>`;
+                })
+                .join('')
+            : '<p class="text-muted my-2">Chưa có bài tập hoặc quiz nào.</p>'}
+        </div>
+      </section>` +
+      `<section class="bk-section">
+        <div class="bk-section-head" data-toggle-section><span class="bk-chevron">▾</span><h3 class="bk-section-title">Diễn đàn thảo luận (${forums.length})</h3></div>
+        <div class="bk-section-body">
+          ${forums.length
+            ? forums
+                .map(
+                  (f) => `<div class="bk-activity-row">
+                    ${actIcon('forum')}
+                    <div class="bk-act-main">
+                      <a class="bk-act-name" href="${withClass('forum.html?f=' + encodeURIComponent(f.code), c.code)}">${esc(f.name)}</a> ${code(f.code)}
+                      <div class="bk-act-sub">Giảng viên tạo: ${esc(f.teacherName || f.teacherCode || '—')} · ${f.postCount ?? 0} bài viết</div>
+                    </div>
+                    ${btn('Vào diễn đàn', 'sm', withClass('forum.html?f=' + encodeURIComponent(f.code), c.code))}
+                  </div>`
+                )
+                .join('')
+            : '<p class="text-muted my-2">Chưa có diễn đàn nào trong lớp.</p>'}
+        </div>
+      </section>`
+    );
+  }
+
+  function renderLiveStudentQuizzes() {
+    const c = cur();
+    const data = liveData.assignmentsData || { items: [], totalWeight: 0, demoOnly: false };
+    const items = data.items || [];
+    const fType = qp('type', 'ALL').toUpperCase();
+    const fKeyword = qp('keyword', '');
+    const fSort = qp('sort', 'HAN_NOP').toUpperCase();
+
+    return (
+      courseHead() +
+      tabs('quizzes') +
+      (data.demoOnly
+        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng BAI_TAP/QUIZ. Chạy với CSDL CO2014 / group_project để xem và lọc qua <code>sp_TimKiemBaiTapTheoLop</code>.</p>'
+        : '') +
+      card(
+        `<h2>Danh sách Bài tập &amp; Quiz (${items.length} · Tổng trọng số ${Number(data.totalWeight ?? 0)}%)</h2>` +
+          `<form id="form-student-quizzes-filter" class="filter-bar mb-3" data-class="${esc(c.code)}">
+            <input name="keyword" value="${esc(fKeyword)}" placeholder="Tìm theo tên bài tập...">
+            <select name="type">
+              <option value="ALL"${fType === 'ALL' ? ' selected' : ''}>Tất cả loại bài</option>
+              <option value="QUIZ"${fType === 'QUIZ' ? ' selected' : ''}>Quiz (QUIZ)</option>
+              <option value="BAI_NOP_FILE"${fType === 'BAI_NOP_FILE' ? ' selected' : ''}>Bài nộp file (BAI_NOP_FILE)</option>
+            </select>
+            <select name="sort">
+              <option value="HAN_NOP"${fSort === 'HAN_NOP' ? ' selected' : ''}>Sắp xếp: Hạn nộp tăng dần</option>
+              <option value="THOI_GIAN_DANG"${fSort === 'THOI_GIAN_DANG' ? ' selected' : ''}>Sắp xếp: Thời gian đăng mới nhất</option>
+              <option value="TRONG_SO"${fSort === 'TRONG_SO' ? ' selected' : ''}>Sắp xếp: Trọng số giảm dần</option>
+              <option value="TEN_BAI_TAP"${fSort === 'TEN_BAI_TAP' ? ' selected' : ''}>Sắp xếp: Tên bài tập (A–Z)</option>
+            </select>
+            <button class="btn btn-secondary btn-sm" type="submit">Lọc</button>
+            ${fKeyword || fType !== 'ALL' || fSort !== 'HAN_NOP' ? `<a class="btn btn-link btn-sm" href="${withClass('quizzes.html', c.code)}">Đặt lại</a>` : ''}
+          </form>` +
+          table(
+            ['Mã', 'Tên bài tập', 'Loại', 'Trọng số (%)', 'Thời gian đăng', 'Hạn nộp', 'Thông tin thêm', 'Thao tác'],
+            items.map((it) => {
+              const isQuiz = it.loaiBaiTap === 'QUIZ';
+              const href = withClass((isQuiz ? 'quiz-intro.html?i=' : 'submit.html?i=') + encodeURIComponent(it.maBaiTap), c.code);
+              const extra = isQuiz
+                ? `${it.thoiLuong > 0 ? it.thoiLuong + ' phút' : 'Không giới hạn'} · Tối đa ${it.soLanLamToiDa} lần · ${esc(it.cachTinhDiem || '')}`
+                : (it.tepDinhKem && it.tepDinhKem.length ? `Tệp: ${it.tepDinhKem.map(esc).join(', ')}` : 'Nộp tệp/liên kết');
+              return [
+                code(it.maBaiTap),
+                `<a class="fw-medium" href="${href}">${esc(it.tenBaiTap)}</a>`,
+                esc(it.loaiLabel || (isQuiz ? 'Quiz' : 'Bài nộp file')),
+                `${it.trongSo}%`,
+                esc(it.thoiGianDang),
+                esc(it.hanNop),
+                extra,
+                btn(isQuiz ? 'Vào Quiz' : 'Nộp bài', 'sm', href),
+              ];
+            }),
+            { empty: 'Không có bài tập hoặc quiz nào khớp điều kiện lọc.' }
+          ) +
+          '<p class="muted mt-2 mb-0">Tìm kiếm &amp; sắp xếp trực tiếp bằng Stored Procedure <code>sp_TimKiemBaiTapTheoLop</code> (TV2).</p>'
+      )
+    );
+  }
+
+  function renderLiveStudentMaterials() {
+    const c = cur();
+    const data = liveData.materialsData || { materials: [], demoOnly: false };
+    const mats = data.materials || [];
+    return (
+      courseHead() +
+      tabs('materials') +
+      (data.demoOnly
+        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng HOC_LIEU / NOI_DUNG_HOC_LIEU.</p>'
+        : '') +
+      card(
+        `<h2>Học liệu lớp học (${mats.length})</h2>` +
+          table(
+            ['Mã học liệu', 'Tiêu đề', 'Nội dung (NOI_DUNG_HOC_LIEU)', 'Giảng viên đăng', 'Tải về'],
+            mats.map((m) => [
+              code(m.code),
+              esc(m.title),
+              (m.contents || []).map(esc).join('<br>') || '—',
+              esc(m.teacherName || m.teacherCode || '—'),
+              `<button class="btn btn-link btn-sm px-1" type="button" data-alert="${esc('Tệp/liên kết học liệu: ' + ((m.contents && m.contents[0]) || m.title))}">Mở / Tải</button>`,
+            ]),
+            { empty: 'Lớp chưa có học liệu nào.' }
+          )
+      )
+    );
+  }
+
+  function renderLiveStudentAnnouncements() {
+    const c = cur();
+    const data = liveData.announcementsData || { announcements: [], demoOnly: false };
+    const anns = data.announcements || [];
+    return (
+      courseHead() +
+      tabs('announcements') +
+      (data.demoOnly
+        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng THONG_BAO / NOI_DUNG_THONG_BAO.</p>'
+        : '') +
+      card(
+        `<h2>Thông báo lớp học (${anns.length})</h2>` +
+          (anns.length
+            ? anns
+                .map(
+                  (a) => `<div class="post">
+                    <strong>${esc(a.title)}</strong> ${code(a.code)}
+                    <div class="muted">Đăng bởi ${esc(a.teacherName || a.teacherCode || '—')}</div>
+                    ${(a.contents || []).map((line) => `<p class="mb-1 mt-1" style="white-space:pre-wrap">${esc(line)}</p>`).join('')}
+                  </div>`
+                )
+                .join('')
+            : '<div class="bk-info-banner">Lớp chưa có thông báo nào.</div>')
+      )
+    );
+  }
+
+  function renderLiveLecturerMaterials() {
+    const c = cur();
+    const matData = liveData.materialsData || { materials: [], demoOnly: false };
+    const annData = liveData.announcementsData || { announcements: [], demoOnly: false };
+    const mats = matData.materials || [];
+    const anns = annData.announcements || [];
+    return (
+      courseHead() +
+      tabs('materials') +
+      head(
+        'Học liệu &amp; thông báo (TV2)',
+        'Quản lý trực tiếp bảng HOC_LIEU, NOI_DUNG_HOC_LIEU, THONG_BAO, NOI_DUNG_THONG_BAO trong MySQL',
+        btn('+ Tạo học liệu / thông báo', 'primary', withClass('material-form.html', c.code))
+      ) +
+      (matData.demoOnly || annData.demoOnly
+        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng HOC_LIEU / THONG_BAO. Chạy với CO2014 / group_project để thao tác CRUD.</p>'
+        : '') +
+      '<div id="materials-error" class="alert alert-danger hidden" role="alert"></div>' +
+      card(
+        `<h2>Học liệu (${mats.length})</h2>` +
+          table(
+            ['Mã học liệu', 'Tiêu đề', 'Nội dung (đa trị)', 'Giảng viên đăng', 'Thao tác'],
+            mats.map((m) => [
+              code(m.code),
+              esc(m.title),
+              (m.contents || []).map(esc).join('<br>') || '—',
+              esc(m.teacherName || m.teacherCode || '—'),
+              btn('Sửa', 'sm', withClass(`material-form.html?mode=edit&type=material&id=${encodeURIComponent(m.code)}`, c.code)) +
+                ' ' +
+                `<button class="btn btn-link btn-sm px-1 text-danger" type="button" data-delete-material="${esc(m.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-class="${esc(c.code)}">Xóa</button>`,
+            ]),
+            { empty: 'Chưa có học liệu nào.' }
+          )
+      ) +
+      card(
+        `<h2>Thông báo (${anns.length})</h2>` +
+          table(
+            ['Mã thông báo', 'Tiêu đề', 'Nội dung (đa trị)', 'Giảng viên đăng', 'Thao tác'],
+            anns.map((a) => [
+              code(a.code),
+              esc(a.title),
+              (a.contents || []).map(esc).join('<br>') || '—',
+              esc(a.teacherName || a.teacherCode || '—'),
+              btn('Sửa', 'sm', withClass(`material-form.html?mode=edit&type=announcement&id=${encodeURIComponent(a.code)}`, c.code)) +
+                ' ' +
+                `<button class="btn btn-link btn-sm px-1 text-danger" type="button" data-delete-announcement="${esc(a.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-class="${esc(c.code)}">Xóa</button>`,
+            ]),
+            { empty: 'Chưa có thông báo nào.' }
+          )
+      )
+    );
+  }
+
+  function renderLiveLecturerMaterialForm() {
+    const c = cur();
+    const edit = qp('mode') === 'edit';
+    const kind = qp('type', 'material') === 'announcement' ? 'announcement' : 'material';
+    const id = qp('id', '');
+    const mats = (liveData.materialsData && liveData.materialsData.materials) || [];
+    const anns = (liveData.announcementsData && liveData.announcementsData.announcements) || [];
+    const existing = edit
+      ? (kind === 'announcement' ? anns.find((x) => x.code === id) : mats.find((x) => x.code === id)) || null
+      : null;
+    const isAnn = kind === 'announcement';
+
+    return (
+      head(
+        existing ? `Chỉnh sửa ${isAnn ? 'thông báo' : 'học liệu'} ${existing.code}` : 'Tạo học liệu / thông báo',
+        'Lưu vào bảng HOC_LIEU / THONG_BAO kèm thuộc tính đa trị NOI_DUNG_* trong MySQL',
+        '',
+        [['Học liệu & thông báo', withClass('materials.html', c.code)]]
+      ) +
+      '<div id="content-form-error" class="alert alert-danger hidden" role="alert"></div>' +
+      card(
+        `<form id="form-material" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-edit-id="${existing ? esc(existing.code) : ''}" data-edit-type="${existing ? esc(kind) : ''}"><div class="form-grid">
+          ${field('Loại', `<select name="type"${existing ? ' disabled' : ''}><option value="material"${!isAnn ? ' selected' : ''}>Học liệu (HOC_LIEU)</option><option value="announcement"${isAnn ? ' selected' : ''}>Thông báo (THONG_BAO)</option></select>`)}
+          ${field('Mã bộ phận (tự sinh)', `<input value="${existing ? esc(existing.code) : ''}" placeholder="VD: ${esc(c.code)}_HL01 hoặc _TB01" disabled>`, 'Hệ thống tự sinh theo định dạng khóa bộ phận')}
+          <div class="full">${field('Tiêu đề (TieuDe)', `<input name="title" required value="${existing ? esc(existing.title) : ''}" placeholder="Nhập tiêu đề học liệu hoặc thông báo">`)}</div>
+          <div class="full">${field('Nội dung (đa trị)', multiTextRows('mat-content-list', 'content[]', existing ? existing.contents : [''], 'Nhập nội dung, đường dẫn hoặc tên tệp...', true), 'Có thể thêm nhiều mục nội dung (NOI_DUNG_HOC_LIEU / NOI_DUNG_THONG_BAO)')}</div>
+          <div class="full">${field('Chọn thêm tệp từ máy (tùy chọn)', '<input type="file" name="file" multiple>')}</div>
+        </div>
+        <div class="form-actions"><a class="btn" href="${withClass('materials.html', c.code)}">Hủy</a><button class="btn primary" type="submit">${existing ? 'Lưu thay đổi' : 'Đăng'}</button></div>
+        </form>`
+      )
+    );
+  }
+
+  function formatPostAuthor(p) {
+    return `${p.authorName || p.authorCode || '—'} (${p.authorRole || ''})`;
+  }
+
+  function countDescendants(rootCode, allPosts) {
+    const seen = new Set();
+    const q = [rootCode];
+    while (q.length) {
+      const curId = q.shift();
+      for (const item of allPosts) {
+        if (item.parentCode === curId && !seen.has(item.code)) {
+          seen.add(item.code);
+          q.push(item.code);
+        }
+      }
+    }
+    return seen.size;
+  }
+
+  function renderLiveForum() {
+    const c = cur();
+    const lect = CTX.role === 'lecturer';
+    const ownAcc = CTX.session?.account || '';
+    const data = liveData.forumsData || { forums: [], activeForum: null, posts: [], demoOnly: false };
+    const forums = data.forums || [];
+    const activeForum = data.activeForum || forums[0] || null;
+    const allPosts = data.posts || [];
+    const roots = allPosts.filter((p) => !p.parentCode);
+
+    return (
+      courseHead() +
+      tabs('forum') +
+      head(
+        `${actIcon('forum')} ${activeForum ? esc(activeForum.name) : 'Diễn đàn thảo luận'}`,
+        meta([
+          ['Mã forum', activeForum ? code(activeForum.code) : 'Chưa có'],
+          ...(activeForum && (activeForum.teacherName || activeForum.teacherCode)
+            ? [['Giảng viên tạo', esc(activeForum.teacherName || activeForum.teacherCode)]]
+            : []),
+          ['Số diễn đàn', forums.length],
+          ['Chủ đề gốc', roots.length],
+        ])
+      ) +
+      (data.demoOnly
+        ? '<p class="alert alert-warning">Chế độ <code>lms_tv6_demo</code> chưa có bảng FORUM / BAI_VIET. Chạy với CSDL CO2014 / group_project để sử dụng Diễn đàn (TV2).</p>'
+        : '') +
+      '<div id="forum-error" class="alert alert-danger hidden" role="alert"></div>' +
+      `<div class="bk-info-box"><div class="muted">Thành viên lớp ${code(classLabel(c))} trao đổi trực tiếp trên bảng <code>FORUM</code> &amp; <code>BAI_VIET</code> (được bảo vệ bởi Trigger <code>trg_bai_viet_tac_gia_hop_le</code>).</div></div>` +
+      `<div class="filter-bar">
+        <input data-filter-q="#tbl-forum-posts" placeholder="Tìm kiếm chủ đề thảo luận...">
+        ${forums.length > 1
+          ? `<select data-nav-select="${withClass('forum.html', c.code)}" data-nav-param="f">${forums
+              .map((f) => `<option value="${esc(f.code)}"${activeForum && f.code === activeForum.code ? ' selected' : ''}>${esc(f.code)} — ${esc(f.name)}</option>`)
+              .join('')}</select>`
+          : ''}
+        ${activeForum ? '<button class="btn btn-teal" type="button" data-show="#new-thread">Thêm một chủ đề thảo luận mới</button>' : ''}
+        ${lect ? '<button class="btn btn-primary" type="button" data-show="#new-forum">Tạo forum mới</button>' : ''}
+      </div>` +
+      (lect
+        ? `<section class="card hidden" id="new-forum"><div class="card-body"><h2>Tạo forum mới cho lớp ${code(classLabel(c))}</h2><form id="form-new-forum" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}">
+            ${field('Tên forum (TenForum)', '<input name="name" required placeholder="VD: Thảo luận bài tập lớn">')}
+            <div class="form-actions"><button class="btn" type="button" data-hide="#new-forum">Hủy</button><button class="btn primary" type="submit">Tạo forum</button></div>
+          </form></div></section>`
+        : '') +
+      (activeForum
+        ? `<section class="card hidden" id="new-thread"><div class="card-body"><h2>Đăng bài viết mới vào ${esc(activeForum.name)} (${code(activeForum.code)})</h2><form id="form-new-thread" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-forum="${esc(activeForum.code)}">
+            ${field('Tiêu đề bài viết', '<input name="title" required placeholder="Nhập tiêu đề bài viết">')}
+            ${field('Nội dung', '<textarea name="content" rows="4" required placeholder="Nội dung bài viết..."></textarea>')}
+            <div class="form-actions"><button class="btn" type="button" data-hide="#new-thread">Hủy</button><button class="btn primary" type="submit">Đăng bài viết</button></div>
+          </form></div></section>`
+        : '') +
+      (roots.length
+        ? card(
+            table(
+              ['Mã bài viết', 'Tiêu đề bài viết', 'Người đăng', 'Phản hồi', 'Thời gian đăng', 'Thao tác'],
+              roots.map((p) => {
+                const replyCount = countDescendants(p.code, allPosts);
+                const canDelete = lect || (p.authorAccount && p.authorAccount === ownAcc);
+                const href = withClass(`forum-post.html?f=${encodeURIComponent(p.forum)}&p=${encodeURIComponent(p.code)}`, c.code);
+                const actions = btn('Xem', 'sm', href) +
+                  (canDelete
+                    ? ` <button class="btn btn-link btn-sm px-1 text-danger" type="button" data-delete-post="${esc(p.code)}" data-forum="${esc(p.forum)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}">Xóa</button>`
+                    : '');
+                return {
+                  attrs: ` data-search="${esc(`${p.code} ${p.title} ${formatPostAuthor(p)}`.toLowerCase())}"`,
+                  cells: [
+                    code(p.code),
+                    `<a class="fw-medium" href="${href}">${esc(p.title)}</a>`,
+                    esc(formatPostAuthor(p)),
+                    replyCount,
+                    esc(p.time || '—'),
+                    actions,
+                  ],
+                };
+              }),
+              { id: 'tbl-forum-posts' }
+            )
+          )
+        : '<div class="bk-info-banner">Chưa có chủ đề thảo luận nào trong diễn đàn này.</div>')
+    );
+  }
+
+  function renderLiveForumPost() {
+    const c = cur();
+    const data = liveData.forumPostData;
+    if (!data || !data.post) {
+      return (
+        courseHead() +
+        tabs('forum') +
+        crumb(withClass('forum.html', c.code), 'Diễn đàn') +
+        card('<p class="empty-state">Không tìm thấy bài viết này trong diễn đàn.</p>')
+      );
+    }
+    const root = data.post;
+    const forumObj = data.forum;
+    const replies = data.replies || [];
+    const ownAcc = CTX.session?.account || '';
+    const isLect = CTX.role === 'lecturer';
+    const forumHref = withClass('forum.html?f=' + encodeURIComponent(root.forum), c.code);
+    const editLink = (p) =>
+      p.authorAccount && p.authorAccount === ownAcc
+        ? ` · <a href="${withClass(`forum-post-edit.html?f=${encodeURIComponent(p.forum)}&p=${encodeURIComponent(p.code)}&root=${encodeURIComponent(root.code)}`, c.code)}">Chỉnh sửa</a>`
+        : '';
+    const delLink = (p, afterHref = '') =>
+      isLect || (p.authorAccount && p.authorAccount === ownAcc)
+        ? ` · <button class="btn btn-link btn-sm px-0 text-danger" type="button" data-delete-post="${esc(p.code)}" data-forum="${esc(p.forum)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}"${afterHref ? ` data-after="${esc(afterHref)}"` : ''}>Xóa</button>`
+        : '';
+
+    const replyTargets = [root, ...replies];
+
+    return (
+      head(
+        `${actIcon('forum')} ${esc(root.title)}`,
+        meta([
+          ['Mã bài viết', code(root.code)],
+          ['Forum', `${code(root.forum)} ${forumObj ? esc(forumObj.name) : ''}`],
+          ['Người đăng', esc(formatPostAuthor(root))],
+          ['Đăng lúc', esc(root.time || '—')],
+        ]),
+        (root.authorAccount && root.authorAccount === ownAcc
+          ? btn('Chỉnh sửa bài viết', '', withClass(`forum-post-edit.html?f=${encodeURIComponent(root.forum)}&p=${encodeURIComponent(root.code)}&root=${encodeURIComponent(root.code)}`, c.code))
+          : '') +
+          (isLect || (root.authorAccount && root.authorAccount === ownAcc)
+            ? ` <button class="btn btn-outline-danger" type="button" data-delete-post="${esc(root.code)}" data-forum="${esc(root.forum)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-after="${esc(forumHref)}">Xóa chủ đề (đệ quy)</button>`
+            : ''),
+        [[forumObj ? forumObj.name : 'Diễn đàn', forumHref]]
+      ) +
+      '<div id="forum-error" class="alert alert-danger hidden" role="alert"></div>' +
+      card(
+        `<div class="d-flex align-items-center gap-2 mb-2 pb-2 border-bottom">
+          ${brandImg('profile-avatar-img xs', formatPostAuthor(root))}
+          <div><strong>${esc(formatPostAuthor(root))}</strong><div class="muted" style="font-size:.78rem">Đăng lúc ${esc(root.time || '—')}</div></div>
+        </div>
+        <p class="mb-0" style="white-space:pre-wrap">${esc(root.content)}</p>`
+      ) +
+      card(
+        `<h2>Bài phản hồi (${replies.length})</h2>` +
+          (replies.length
+            ? replies
+                .map(
+                  (r) =>
+                    `<div class="post"${r.parentCode && r.parentCode !== root.code ? ' style="margin-left:1.5rem;border-left:3px solid var(--bk-teal);padding-left:.75rem"' : ''}>
+                      <div class="d-flex align-items-start gap-2">
+                        ${brandImg('profile-avatar-img xs', formatPostAuthor(r))}
+                        <div class="flex-grow-1">
+                          <strong>${esc(r.title)}</strong> ${code(r.code)}
+                          ${r.parentCode && r.parentCode !== root.code ? `<span class="badge bg-light text-dark ms-1">↳ Phản hồi ${esc(r.parentCode)}</span>` : ''}
+                          <div class="muted">${esc(formatPostAuthor(r))} đăng lúc ${esc(r.time || '—')}${editLink(r)}${delLink(r)}</div>
+                          <p class="mb-0 mt-1" style="white-space:pre-wrap">${esc(r.content)}</p>
+                        </div>
+                      </div>
+                    </div>`
+                )
+                .join('')
+            : '<p class="text-muted mb-0">Chưa có phản hồi nào.</p>')
+      ) +
+      card(
+        `<h2>Gửi bài phản hồi</h2>
+        <form id="form-reply" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-forum="${esc(root.forum)}" data-parent="${esc(root.code)}">
+          ${replyTargets.length > 1
+            ? field('Phản hồi cho bài viết', `<select name="parentCode">${replyTargets.map((t) => `<option value="${esc(t.code)}"${t.code === root.code ? ' selected' : ''}>${esc(t.code)} — ${esc(t.title)} (${esc(t.authorName || t.authorCode)})</option>`).join('')}</select>`, 'Tự động ghi đủ 5 cột khóa cha (*_Goc) trong MySQL')
+            : `<input type="hidden" name="parentCode" value="${esc(root.code)}">`}
+          ${field('Tiêu đề bài viết', `<input name="title" required value="Re: ${esc(root.title)}">`)}
+          ${field('Nội dung', '<textarea name="content" rows="3" required placeholder="Nhập nội dung phản hồi..."></textarea>')}
+          <div class="form-actions"><button class="btn primary" type="submit">Gửi phản hồi</button></div>
+        </form>`
+      )
+    );
+  }
+
+  function renderLiveForumPostEdit() {
+    const c = cur();
+    const data = liveData.forumPostData;
+    const p = data && data.post;
+    if (!p) {
+      return courseHead() + tabs('forum') + card('<p class="empty-state">Không tìm thấy bài viết cần chỉnh sửa.</p>');
+    }
+    const targetRoot = qp('root', p.parentCode || p.code);
+    const backHref = withClass(`forum-post.html?f=${encodeURIComponent(p.forum)}&p=${encodeURIComponent(targetRoot)}`, c.code);
+    if (!p.authorAccount || p.authorAccount !== CTX.session?.account) {
+      return (
+        head('Chỉnh sửa bài viết', '', '', [['Diễn đàn', withClass('forum.html', c.code)]]) +
+        card('<div class="alert alert-warning mb-0">Bạn chỉ được phép chỉnh sửa bài viết do chính mình đăng.</div>')
+      );
+    }
+    return (
+      head(
+        'Chỉnh sửa bài viết',
+        meta([['Mã bài viết', code(p.code)], ['Đăng lúc', esc(p.time || '—')]]),
+        '',
+        [['Diễn đàn', withClass('forum.html?f=' + encodeURIComponent(p.forum), c.code)], ['Bài viết', backHref]]
+      ) +
+      '<div id="forum-error" class="alert alert-danger hidden" role="alert"></div>' +
+      card(
+        `<form id="form-edit-post" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-forum="${esc(p.forum)}" data-code="${esc(p.code)}" data-back="${esc(backHref)}">
+          ${field('Tiêu đề bài viết', `<input name="title" required value="${esc(p.title)}">`)}
+          ${field('Nội dung', `<textarea name="content" rows="4" required>${esc(p.content)}</textarea>`)}
+          <div class="form-actions"><a class="btn" href="${backHref}">Hủy</a><button class="btn primary" type="submit">Lưu thay đổi</button></div>
+        </form>`
+      )
+    );
+  }
+
   PAGES['student/profile'].render = renderLiveProfile;
   PAGES['student/courses'].render = renderLiveClasses;
+  PAGES['student/course'].render = renderLiveCourseOverview;
+  PAGES['student/materials'].render = renderLiveStudentMaterials;
+  PAGES['student/announcements'].render = renderLiveStudentAnnouncements;
+  PAGES['student/quizzes'].render = renderLiveStudentQuizzes;
   PAGES['student/grades'].render = renderLiveStudentGrades;
+  PAGES['student/submit'].render = renderLiveStudentSubmit;
+  PAGES['student/submit-success'].render = renderLiveStudentSubmitSuccess;
+  PAGES['student/quiz-intro'].render = renderLiveStudentQuizIntro;
+  PAGES['student/quiz'].render = renderLiveStudentQuiz;
+  PAGES['student/forum'].render = renderLiveForum;
+  PAGES['student/forum-post'].render = renderLiveForumPost;
+  PAGES['student/forum-post-edit'].render = renderLiveForumPostEdit;
   PAGES['lecturer/courses'].render = renderLiveClasses;
+  PAGES['lecturer/course'].render = renderLiveCourseOverview;
+  PAGES['lecturer/members'].render = renderLiveLecturerMembers;
+  PAGES['lecturer/materials'].render = renderLiveLecturerMaterials;
+  PAGES['lecturer/material-form'].render = renderLiveLecturerMaterialForm;
   PAGES['lecturer/assignments'].render = renderLiveLecturerAssignments;
   PAGES['lecturer/assignment-form'].render = renderLiveLecturerAssignmentForm;
+  PAGES['lecturer/submissions'].render = renderLiveLecturerSubmissions;
   PAGES['lecturer/gradebook'].render = renderLiveLecturerGradebook;
   PAGES['lecturer/grade-detail'].render = renderLiveLecturerGradeDetail;
-  PAGES['admin/dashboard'].render = () => head('Quản trị TV6') + card(
-    '<h2>Quản lý hệ thống</h2>' + list(['<a href="users.html">Người dùng</a>', '<a href="subjects.html">Môn học</a>']) +
-    '<p class="muted">Thống kê và quản lý lớp học thuộc TV5, chưa được nối trong bản thử TV6.</p>');
+  PAGES['lecturer/forum'].render = renderLiveForum;
+  PAGES['lecturer/forum-post'].render = renderLiveForumPost;
+  PAGES['lecturer/forum-post-edit'].render = renderLiveForumPostEdit;
+  PAGES['admin/dashboard'].render = renderLiveAdminDashboard;
+  PAGES['admin/courses'].render = renderLiveAdminCourses;
+  PAGES['admin/course-create'].render = renderLiveAdminCourseCreate;
+  PAGES['admin/course-edit'].render = renderLiveAdminCourseEdit;
 
   function hydrateClassesFromApi(rows) {
     const roleKey = liveSession?.role;
     const codeVal = liveSession?.code;
+    DB.materials = [];
+    DB.announcements = [];
+    DB.items = [];
+    DB.forums = [];
+    DB.posts = [];
     DB.classes = (rows || []).map((c) => ({
       code: classKey(c.subject, c.term, c.name),
       subject: c.subject,
@@ -2527,6 +3761,25 @@
     }
   }
 
+  function hydrateCourseDrawer(classCode, { announcements, materials, assignments, forums } = {}) {
+    if (Array.isArray(announcements)) {
+      DB.announcements = announcements.map((a) => ({ code: a.code, classCode, title: a.title, contents: a.contents || [] }));
+    }
+    if (Array.isArray(materials)) {
+      DB.materials = materials.map((m) => ({ code: m.code, classCode, title: m.title, contents: m.contents || [] }));
+    }
+    if (Array.isArray(assignments)) {
+      DB.items = assignments.map((it) => ({
+        code: it.maBaiTap, classCode, name: it.tenBaiTap,
+        kind: it.loaiBaiTap === 'QUIZ' ? 'Quiz' : 'Bài nộp file',
+        weight: it.trongSo,
+      }));
+    }
+    if (Array.isArray(forums)) {
+      DB.forums = forums.map((f) => ({ code: f.code, classCode, name: f.name }));
+    }
+  }
+
   let apiPageReady = false;
   async function mount() {
     const version = ++mountVersion;
@@ -2546,29 +3799,279 @@
       liveData.classGradebook = null;
       liveData.assignmentsData = null;
       liveData.assignmentDetail = null;
+      liveData.adminClassesData = null;
+      liveData.classDetail = null;
+      liveData.classMembersData = null;
+      liveData.adminDashboard = null;
+      liveData.studentTimeline = [];
+      liveData.lecturerPending = null;
+      liveData.notifications = [];
+      liveData.fileSubmissionData = null;
+      liveData.quizAttemptsData = null;
+      liveData.gradingData = null;
+      liveData.courseOverviewData = null;
+      liveData.materialsData = null;
+      liveData.announcementsData = null;
+      liveData.forumsData = null;
+      liveData.forumPostData = null;
       const key = document.body.dataset.page || 'index';
       const pageKey = CTX.role ? `${CTX.role}/${key}` : key;
       const allowed = new Set([
         'index', 'login', 'sitemap',
         'admin/dashboard', 'admin/users', 'admin/user-create', 'admin/user-edit', 'admin/subjects', 'admin/subject-create',
-        'student/profile', 'student/courses', 'student/grades',
-        'lecturer/courses', 'lecturer/assignments', 'lecturer/assignment-form', 'lecturer/gradebook', 'lecturer/grade-detail',
+        'admin/courses', 'admin/course-create', 'admin/course-edit',
+        'student/profile', 'student/courses', 'student/course', 'student/materials', 'student/announcements', 'student/quizzes', 'student/grades', 'student/submit', 'student/submit-success', 'student/quiz-intro', 'student/quiz', 'student/forum', 'student/forum-post', 'student/forum-post-edit',
+        'lecturer/courses', 'lecturer/course', 'lecturer/members', 'lecturer/materials', 'lecturer/material-form', 'lecturer/assignments', 'lecturer/assignment-form', 'lecturer/submissions', 'lecturer/gradebook', 'lecturer/grade-detail', 'lecturer/forum', 'lecturer/forum-post', 'lecturer/forum-post-edit',
       ]);
+      if (liveSession) {
+        try {
+          const notifs = await apiRequest('/notifications');
+          liveData.notifications = Array.isArray(notifs) ? notifs : [];
+        } catch (_) {
+          liveData.notifications = [];
+        }
+      }
       if (CTX.role && liveSession && CTX.role === liveSession.role) {
-        if (['admin/users', 'admin/user-create', 'admin/user-edit', 'admin/subjects', 'admin/subject-create'].includes(pageKey)) {
+        if (pageKey === 'admin/dashboard') {
+          try { liveData.adminDashboard = await apiRequest('/dashboard/admin'); } catch (_) { liveData.adminDashboard = null; }
+        }
+        if (['admin/users', 'admin/user-create', 'admin/user-edit', 'admin/subjects', 'admin/subject-create', 'admin/course-create', 'admin/course-edit'].includes(pageKey)) {
           DB.users = await apiRequest('/users');
         }
         if (['admin/subjects', 'admin/subject-create'].includes(pageKey)) {
           [DB.subjects, liveData.departments] = await Promise.all([apiRequest('/subjects'), apiRequest('/departments')]);
+        }
+        if (pageKey === 'admin/courses') {
+          const listQs = new URLSearchParams();
+          if (qp('term')) listQs.set('term', qp('term'));
+          if (qp('status')) listQs.set('status', qp('status'));
+          if (qp('keyword')) listQs.set('keyword', qp('keyword'));
+          if (qp('minSiSo') !== '') listQs.set('minSiSo', qp('minSiSo'));
+          const qStr = listQs.toString();
+          liveData.adminClassesData = await apiRequest('/classes' + (qStr ? '?' + qStr : ''));
+        }
+        if (pageKey === 'admin/course-create') {
+          const [subjects, clsRes] = await Promise.all([apiRequest('/subjects'), apiRequest('/classes')]);
+          DB.subjects = subjects || [];
+          liveData.adminClassesData = clsRes || { classes: [], terms: [] };
+          DB.classes = (liveData.adminClassesData.classes || []).map((c) => ({
+            code: c.code || classKey(c.subject, c.term, c.name),
+            subject: c.subject, term: c.term, name: c.name, status: c.status,
+            teacherCode: c.teacherCode || '', studentCodes: [], classCount: c.classCount ?? 0,
+          }));
+        }
+        if (pageKey === 'admin/course-edit') {
+          let subject = qp('subject', '');
+          let term = qp('term', '');
+          let name = qp('name', '');
+          if ((!subject || !term || !name) && qp('c', '')) {
+            const m = qp('c', '').match(/^(.+)_([^_]+)_([^_]+)$/);
+            if (m) [, subject, term, name] = m;
+          }
+          if (subject && term && name) {
+            try {
+              liveData.classDetail = await apiRequest('/classes/detail?' + new URLSearchParams({ subject, term, name }));
+            } catch (err) {
+              if (err?.status === 404) liveData.classDetail = null;
+              else throw err;
+            }
+          }
         }
         if (pageKey === 'student/profile') {
           const me = await apiRequest('/me');
           liveSession = { ...me, role: me.roleKey, user: me };
           try { liveData.gpa = await apiRequest('/grades/gpa'); } catch (_) { liveData.gpa = null; }
         }
-        if (['student/courses', 'lecturer/courses', 'student/grades', 'lecturer/assignments', 'lecturer/assignment-form', 'lecturer/gradebook', 'lecturer/grade-detail'].includes(pageKey)) {
+        if ([
+          'student/courses', 'student/course', 'student/materials', 'student/announcements', 'student/quizzes',
+          'student/grades', 'student/submit', 'student/submit-success', 'student/quiz-intro', 'student/quiz',
+          'student/forum', 'student/forum-post', 'student/forum-post-edit',
+          'lecturer/courses', 'lecturer/course', 'lecturer/members', 'lecturer/materials', 'lecturer/material-form',
+          'lecturer/assignments', 'lecturer/assignment-form', 'lecturer/submissions', 'lecturer/gradebook', 'lecturer/grade-detail',
+          'lecturer/forum', 'lecturer/forum-post', 'lecturer/forum-post-edit',
+        ].includes(pageKey)) {
           liveData.classes = await apiRequest('/my-classes');
           hydrateClassesFromApi(liveData.classes);
+        }
+        if (['student/course', 'lecturer/course'].includes(pageKey)) {
+          const requested = qp('c', '');
+          const targetCls = requested ? DB.classes.find((x) => x.code === requested) : DB.classes[0];
+          if (targetCls) {
+            const qs = new URLSearchParams({ subject: targetCls.subject, term: targetCls.term, name: targetCls.name });
+            liveData.courseOverviewData = await apiRequest('/course/overview?' + qs.toString());
+            if (liveData.courseOverviewData?.classInfo) {
+              targetCls.teacherName = liveData.courseOverviewData.classInfo.teacherName || '';
+              targetCls.classCount = liveData.courseOverviewData.classInfo.classCount ?? targetCls.classCount;
+            }
+            hydrateCourseDrawer(targetCls.code, liveData.courseOverviewData);
+          }
+        }
+        if (pageKey === 'student/quizzes') {
+          const requested = qp('c', '');
+          const targetCls = requested ? DB.classes.find((x) => x.code === requested) : DB.classes[0];
+          if (targetCls) {
+            const listQs = {
+              subject: targetCls.subject, term: targetCls.term, name: targetCls.name,
+              ...(qp('type') ? { type: qp('type') } : {}),
+              ...(qp('keyword') ? { keyword: qp('keyword') } : {}),
+              ...(qp('sort') ? { sort: qp('sort') } : {}),
+            };
+            liveData.assignmentsData = await apiRequest('/assignments?' + new URLSearchParams(listQs));
+            if (liveData.assignmentsData?.classInfo) {
+              targetCls.teacherName = liveData.assignmentsData.classInfo.teacherName || '';
+              targetCls.classCount = liveData.assignmentsData.classInfo.classCount ?? targetCls.classCount;
+            }
+            hydrateCourseDrawer(targetCls.code, { assignments: liveData.assignmentsData?.items });
+          }
+        }
+        if (pageKey === 'student/materials') {
+          const requested = qp('c', '');
+          const targetCls = requested ? DB.classes.find((x) => x.code === requested) : DB.classes[0];
+          if (targetCls) {
+            const qs = new URLSearchParams({ subject: targetCls.subject, term: targetCls.term, name: targetCls.name });
+            liveData.materialsData = await apiRequest('/materials?' + qs.toString());
+            if (liveData.materialsData?.classInfo) {
+              targetCls.teacherName = liveData.materialsData.classInfo.teacherName || '';
+              targetCls.classCount = liveData.materialsData.classInfo.classCount ?? targetCls.classCount;
+            }
+            hydrateCourseDrawer(targetCls.code, { materials: liveData.materialsData?.materials });
+          }
+        }
+        if (pageKey === 'student/announcements') {
+          const requested = qp('c', '');
+          const targetCls = requested ? DB.classes.find((x) => x.code === requested) : DB.classes[0];
+          if (targetCls) {
+            const qs = new URLSearchParams({ subject: targetCls.subject, term: targetCls.term, name: targetCls.name });
+            liveData.announcementsData = await apiRequest('/announcements?' + qs.toString());
+            if (liveData.announcementsData?.classInfo) {
+              targetCls.teacherName = liveData.announcementsData.classInfo.teacherName || '';
+              targetCls.classCount = liveData.announcementsData.classInfo.classCount ?? targetCls.classCount;
+            }
+            hydrateCourseDrawer(targetCls.code, { announcements: liveData.announcementsData?.announcements });
+          }
+        }
+        if (['lecturer/materials', 'lecturer/material-form'].includes(pageKey)) {
+          const requested = qp('c', '');
+          const targetCls = requested ? DB.classes.find((x) => x.code === requested) : DB.classes[0];
+          if (targetCls) {
+            const qs = new URLSearchParams({ subject: targetCls.subject, term: targetCls.term, name: targetCls.name }).toString();
+            const [matRes, annRes] = await Promise.all([apiRequest('/materials?' + qs), apiRequest('/announcements?' + qs)]);
+            liveData.materialsData = matRes;
+            liveData.announcementsData = annRes;
+            const info = matRes?.classInfo || annRes?.classInfo;
+            if (info) {
+              targetCls.teacherName = info.teacherName || '';
+              targetCls.classCount = info.classCount ?? targetCls.classCount;
+            }
+            hydrateCourseDrawer(targetCls.code, { materials: matRes?.materials, announcements: annRes?.announcements });
+          }
+        }
+        if (['student/forum', 'lecturer/forum'].includes(pageKey)) {
+          const requested = qp('c', '');
+          const targetCls = requested ? DB.classes.find((x) => x.code === requested) : DB.classes[0];
+          if (targetCls) {
+            const qs = new URLSearchParams({ subject: targetCls.subject, term: targetCls.term, name: targetCls.name });
+            if (qp('f')) qs.set('forum', qp('f'));
+            liveData.forumsData = await apiRequest('/forums?' + qs.toString());
+            if (liveData.forumsData?.classInfo) {
+              targetCls.teacherName = liveData.forumsData.classInfo.teacherName || '';
+              targetCls.classCount = liveData.forumsData.classInfo.classCount ?? targetCls.classCount;
+            }
+            hydrateCourseDrawer(targetCls.code, { forums: liveData.forumsData?.forums });
+          }
+        }
+        if (['student/forum-post', 'student/forum-post-edit', 'lecturer/forum-post', 'lecturer/forum-post-edit'].includes(pageKey)) {
+          const requested = qp('c', '');
+          const targetCls = requested ? DB.classes.find((x) => x.code === requested) : DB.classes[0];
+          if (targetCls) {
+            let fCode = qp('f', '');
+            let pCode = qp('p', '');
+            if (!fCode || !pCode) {
+              const fRes = await apiRequest('/forums?' + new URLSearchParams({ subject: targetCls.subject, term: targetCls.term, name: targetCls.name, ...(fCode ? { forum: fCode } : {}) }));
+              const firstRoot = (fRes?.posts || []).find((x) => !x.parentCode) || (fRes?.posts || [])[0];
+              if (!fCode && fRes?.activeForum) fCode = fRes.activeForum.code;
+              if (!pCode && firstRoot) pCode = firstRoot.code;
+            }
+            if (fCode && pCode) {
+              try {
+                const qs = new URLSearchParams({ subject: targetCls.subject, term: targetCls.term, name: targetCls.name, forum: fCode, post: pCode });
+                liveData.forumPostData = await apiRequest('/forums/post?' + qs.toString());
+                if (liveData.forumPostData?.classInfo) {
+                  targetCls.teacherName = liveData.forumPostData.classInfo.teacherName || '';
+                  targetCls.classCount = liveData.forumPostData.classInfo.classCount ?? targetCls.classCount;
+                }
+              } catch (err) {
+                if (err?.status === 404) liveData.forumPostData = null;
+                else throw err;
+              }
+            }
+          }
+        }
+        if (['student/submit', 'student/submit-success'].includes(pageKey)) {
+          const requested = qp('c', '');
+          const targetCls = requested ? DB.classes.find((x) => x.code === requested) : DB.classes[0];
+          if (targetCls) {
+            const qs = new URLSearchParams({ subject: targetCls.subject, term: targetCls.term, name: targetCls.name });
+            if (qp('i')) qs.set('item', qp('i'));
+            liveData.fileSubmissionData = await apiRequest('/submissions/file?' + qs.toString());
+            if (liveData.fileSubmissionData?.classInfo) {
+              targetCls.teacherName = liveData.fileSubmissionData.classInfo.teacherName || '';
+              targetCls.classCount = liveData.fileSubmissionData.classInfo.classCount ?? targetCls.classCount;
+            }
+          }
+        }
+        if (['student/quiz-intro', 'student/quiz'].includes(pageKey)) {
+          const requested = qp('c', '');
+          const targetCls = requested ? DB.classes.find((x) => x.code === requested) : DB.classes[0];
+          if (targetCls) {
+            const qs = new URLSearchParams({ subject: targetCls.subject, term: targetCls.term, name: targetCls.name });
+            if (qp('i')) qs.set('item', qp('i'));
+            liveData.quizAttemptsData = await apiRequest('/quiz/attempts?' + qs.toString());
+            if (liveData.quizAttemptsData?.classInfo) {
+              targetCls.teacherName = liveData.quizAttemptsData.classInfo.teacherName || '';
+              targetCls.classCount = liveData.quizAttemptsData.classInfo.classCount ?? targetCls.classCount;
+            }
+          }
+        }
+        if (pageKey === 'lecturer/submissions') {
+          const requested = qp('c', '');
+          const targetCls = requested ? DB.classes.find((x) => x.code === requested) : DB.classes[0];
+          if (targetCls) {
+            const qs = new URLSearchParams({ subject: targetCls.subject, term: targetCls.term, name: targetCls.name });
+            if (qp('i')) qs.set('item', qp('i'));
+            liveData.gradingData = await apiRequest('/submissions/grading?' + qs.toString());
+            if (liveData.gradingData?.classInfo) {
+              targetCls.teacherName = liveData.gradingData.classInfo.teacherName || '';
+              targetCls.classCount = liveData.gradingData.classInfo.classCount ?? targetCls.classCount;
+            }
+          }
+        }
+        if (pageKey === 'student/courses') {
+          try {
+            const tl = await apiRequest('/dashboard/student');
+            liveData.studentTimeline = Array.isArray(tl?.timeline) ? tl.timeline : [];
+          } catch (_) {
+            liveData.studentTimeline = [];
+          }
+        }
+        if (pageKey === 'lecturer/courses') {
+          try {
+            liveData.lecturerPending = await apiRequest('/dashboard/lecturer');
+          } catch (_) {
+            liveData.lecturerPending = { items: [], totalPending: 0 };
+          }
+        }
+        if (pageKey === 'lecturer/members') {
+          const requested = qp('c', '');
+          const targetCls = requested ? DB.classes.find((x) => x.code === requested) : DB.classes[0];
+          if (targetCls) {
+            const baseQs = { subject: targetCls.subject, term: targetCls.term, name: targetCls.name };
+            liveData.classMembersData = await apiRequest('/classes/members?' + new URLSearchParams(baseQs));
+            if (liveData.classMembersData?.classInfo) {
+              targetCls.teacherName = liveData.classMembersData.classInfo.teacherName || '';
+              targetCls.classCount = liveData.classMembersData.classInfo.classCount ?? targetCls.classCount;
+            }
+          }
         }
         if (['lecturer/assignments', 'lecturer/assignment-form'].includes(pageKey)) {
           const requested = qp('c', '');
@@ -2646,7 +4149,7 @@
       apiPageReady = true;
       finishApiShell();
       const subjectForm = $('#form-subject');
-      if (subjectForm && liveSchemaKind !== 'co2014') {
+      if (subjectForm && liveSchemaKind === 'demo') {
         const current = DB.subjects.find(s => s.code === subjectForm.dataset.edit);
         const options = liveData.departments.map(d => `<option value="${esc(d.code)}"${(current?.departmentCode || current?.khoa) === d.code ? ' selected' : ''}>${esc(d.code)} — ${esc(d.name)}</option>`).join('');
         $('.form-grid', subjectForm).insertAdjacentHTML('beforeend', field('Khoa', `<select name="departmentCode" required>${options}</select>`));
@@ -2667,7 +4170,7 @@
     el.dataset.busy = '1';
     const states = buttons.map(button => button.disabled);
     buttons.forEach(button => { button.disabled = true; });
-    const errBox = $('#login-error') || $('#assignment-form-error') || $('#assignments-error');
+    const errBox = $('#login-error') || $('#assignment-form-error') || $('#assignments-error') || $('#course-form-error') || $('#courses-error') || $('#submit-error') || $('#quiz-error') || $('#grading-error') || $('#materials-error') || $('#content-form-error') || $('#forum-error');
     if (errBox) { errBox.textContent = ''; errBox.classList?.add?.('hidden'); }
     try { await action(); }
     catch (error) {
@@ -2677,7 +4180,7 @@
         return;
       }
       const loginBox = $('#login-error');
-      const box = loginBox || $('#assignment-form-error') || $('#assignments-error');
+      const box = loginBox || $('#assignment-form-error') || $('#assignments-error') || $('#course-form-error') || $('#courses-error') || $('#submit-error') || $('#quiz-error') || $('#grading-error') || $('#materials-error') || $('#content-form-error') || $('#forum-error');
       if (box) {
         box.textContent = error.message;
         box.classList?.remove?.('hidden');
@@ -2730,6 +4233,44 @@
         await apiRequest('/me', { method: 'PATCH', body: { ho: val('ho'), ten: val('ten'), password: f.elements.password.value, phones: phones() } });
         setFlash('Đã cập nhật hồ sơ cá nhân.'); await mount(); return;
       }
+      if (f.id === 'form-admin-courses-filter') {
+        const qs = new URLSearchParams();
+        if (val('keyword')) qs.set('keyword', val('keyword'));
+        if (val('term')) qs.set('term', val('term'));
+        if (val('status')) qs.set('status', val('status'));
+        if (val('minSiSo') !== '') qs.set('minSiSo', val('minSiSo'));
+        const q = qs.toString();
+        location.href = 'courses.html' + (q ? '?' + q : '');
+        return;
+      }
+      if (f.id === 'form-course-create') {
+        const payload = {
+          subject: val('subject'),
+          term: val('term'),
+          name: val('name'),
+          status: val('status'),
+          teacherCode: val('teacherCode'),
+          studentCodes: selected('studentCodes'),
+        };
+        await apiRequest('/classes', { method: 'POST', body: payload });
+        setFlash(`Đã tạo lớp học ${payload.subject}_${payload.term}_${payload.name} trong MySQL.`);
+        location.href = 'courses.html';
+        return;
+      }
+      if (f.id === 'form-course-edit') {
+        const payload = {
+          subject: f.dataset.subject,
+          term: f.dataset.term,
+          name: f.dataset.name,
+          status: val('status'),
+          teacherCode: val('teacherCode'),
+          studentCodes: selected('studentCodes'),
+        };
+        await apiRequest('/classes', { method: 'PATCH', body: payload });
+        setFlash(`Đã cập nhật lớp học ${f.dataset.code} trong MySQL.`);
+        location.href = 'courses.html';
+        return;
+      }
       if (f.id === 'form-assignments-filter') {
         const qs = new URLSearchParams({ c: f.dataset.class });
         if (val('type') && val('type') !== 'ALL') qs.set('type', val('type'));
@@ -2779,11 +4320,177 @@
         location.href = withClass('assignments.html', f.dataset.class);
         return;
       }
-      throw new Error('Chức năng này chưa được nối API trong phần TV6.');
+      if (f.id === 'form-file-submit') {
+        const contents = $$('input[name="subContent[]"]', f).map((x) => x.value.trim()).filter(Boolean);
+        const fileInput = f.elements.namedItem('file');
+        if (fileInput && fileInput.files && fileInput.files.length) {
+          Array.from(fileInput.files).forEach((fl) => {
+            if (fl.name && !contents.includes(fl.name)) contents.push(fl.name);
+          });
+        }
+        await apiRequest('/submissions/file', {
+          method: 'POST',
+          body: {
+            subject: f.dataset.subject,
+            term: f.dataset.term,
+            name: f.dataset.name,
+            item: f.dataset.item,
+            contents,
+          },
+        });
+        location.href = withClass('submit-success.html?i=' + encodeURIComponent(f.dataset.item), f.dataset.class);
+        return;
+      }
+      if (f.id === 'form-quiz-submit') {
+        const answer = f.elements.namedItem('answer')?.value.trim() || '';
+        const startedAt = val('startedAt') || (nowStr() + ':00');
+        const simScore = !answer ? 0 : Math.min(10, Number((7 + Math.min(3, answer.length / 40)).toFixed(2)));
+        const res = await apiRequest('/quiz/attempts', {
+          method: 'POST',
+          body: {
+            subject: f.dataset.subject,
+            term: f.dataset.term,
+            name: f.dataset.name,
+            item: f.dataset.item,
+            thoiGianBatDau: startedAt,
+            noiDungBaiLam: answer,
+            diemSo: simScore,
+          },
+        });
+        clearTimers();
+        setFlash(`Đã lưu lượt làm thứ ${res.lanLamThu} vào MySQL (LAM_QUIZ).`);
+        location.href = withClass(`quiz-intro.html?i=${encodeURIComponent(f.dataset.item)}&done=1`, f.dataset.class);
+        return;
+      }
+      if (f.id === 'form-grades') {
+        const inputs = $$('input[data-grade-mssv]', f);
+        const grades = inputs.map((inp) => ({
+          mssv: inp.dataset.gradeMssv,
+          diemSo: inp.value.trim() === '' ? null : Number(inp.value.trim()),
+        }));
+        await apiRequest('/submissions/grade-batch', {
+          method: 'POST',
+          body: {
+            subject: f.dataset.subject,
+            term: f.dataset.term,
+            name: f.dataset.name,
+            item: f.dataset.item,
+            grades,
+          },
+        });
+        setFlash('Đã lưu điểm vào MySQL và đồng bộ Điểm trung bình lớp (Trigger TV4).');
+        await mount();
+        return;
+      }
+      if (f.id === 'form-student-quizzes-filter') {
+        const qs = new URLSearchParams({ c: f.dataset.class });
+        if (val('type') && val('type') !== 'ALL') qs.set('type', val('type'));
+        if (val('keyword')) qs.set('keyword', val('keyword'));
+        if (val('sort') && val('sort') !== 'HAN_NOP') qs.set('sort', val('sort'));
+        location.href = 'quizzes.html?' + qs.toString();
+        return;
+      }
+      if (f.id === 'form-material') {
+        const editId = f.dataset.editId || '';
+        const kind = editId ? f.dataset.editType : val('type');
+        const contents = $$('input[name="content[]"]', f).map((x) => x.value.trim()).filter(Boolean);
+        const fileInput = f.elements.namedItem('file');
+        if (fileInput && fileInput.files && fileInput.files.length) {
+          Array.from(fileInput.files).forEach((fl) => {
+            const entry = `File ${fl.name}`;
+            if (fl.name && !contents.includes(entry)) contents.push(entry);
+          });
+        }
+        const endpoint = kind === 'announcement' ? '/announcements' : '/materials';
+        const label = kind === 'announcement' ? 'thông báo' : 'học liệu';
+        const body = {
+          subject: f.dataset.subject,
+          term: f.dataset.term,
+          name: f.dataset.name,
+          title: val('title'),
+          contents,
+        };
+        if (editId) {
+          await apiRequest(`${endpoint}/${encodeURIComponent(editId)}`, { method: 'PUT', body });
+          setFlash(`Đã cập nhật ${label} ${editId} trong MySQL.`);
+        } else {
+          const created = await apiRequest(endpoint, { method: 'POST', body });
+          const createdCode = created?.material?.code || created?.announcement?.code || '';
+          setFlash(`Đã đăng ${label} ${createdCode} vào MySQL.`);
+        }
+        location.href = withClass('materials.html', f.dataset.class);
+        return;
+      }
+      if (f.id === 'form-new-forum') {
+        const created = await apiRequest('/forums', {
+          method: 'POST',
+          body: {
+            subject: f.dataset.subject,
+            term: f.dataset.term,
+            name: f.dataset.name,
+            tenForum: val('name'),
+          },
+        });
+        const newCode = created?.forum?.code || '';
+        setFlash(`Đã tạo diễn đàn ${newCode} trong MySQL.`);
+        location.href = withClass('forum.html' + (newCode ? '?f=' + encodeURIComponent(newCode) : ''), f.dataset.class);
+        return;
+      }
+      if (f.id === 'form-new-thread') {
+        const created = await apiRequest('/forums/posts', {
+          method: 'POST',
+          body: {
+            subject: f.dataset.subject,
+            term: f.dataset.term,
+            name: f.dataset.name,
+            forum: f.dataset.forum,
+            title: val('title'),
+            content: f.elements.namedItem('content')?.value.trim() || '',
+          },
+        });
+        setFlash(`Đã đăng bài viết ${created?.post?.code || ''} vào MySQL.`);
+        await mount();
+        return;
+      }
+      if (f.id === 'form-reply') {
+        const parentCode = val('parentCode') || f.dataset.parent;
+        await apiRequest('/forums/posts', {
+          method: 'POST',
+          body: {
+            subject: f.dataset.subject,
+            term: f.dataset.term,
+            name: f.dataset.name,
+            forum: f.dataset.forum,
+            parentCode,
+            title: val('title'),
+            content: f.elements.namedItem('content')?.value.trim() || '',
+          },
+        });
+        setFlash('Đã gửi phản hồi vào MySQL (đã ghi đủ 5 cột khóa cha *_Goc).');
+        await mount();
+        return;
+      }
+      if (f.id === 'form-edit-post') {
+        await apiRequest('/forums/posts/' + encodeURIComponent(f.dataset.code), {
+          method: 'PATCH',
+          body: {
+            subject: f.dataset.subject,
+            term: f.dataset.term,
+            name: f.dataset.name,
+            forum: f.dataset.forum,
+            title: val('title'),
+            content: f.elements.namedItem('content')?.value.trim() || '',
+          },
+        });
+        setFlash('Đã lưu chỉnh sửa bài viết trong MySQL.');
+        location.href = f.dataset.back;
+        return;
+      }
+      throw new Error('Chức năng này chưa được nối API.');
     });
   }, true);
   document.addEventListener('click', e => {
-    const el = e.target.closest('[data-api-retry], [data-logout], [data-delete-user], [data-toggle-user], [data-delete-subject], [data-delete-item], [data-reset-demo], [data-demo-login], [data-demo-fill]');
+    const el = e.target.closest('[data-api-retry], [data-logout], [data-delete-user], [data-toggle-user], [data-delete-subject], [data-delete-course], [data-delete-item], [data-remove-submission], [data-delete-material], [data-delete-announcement], [data-delete-post], [data-reset-demo], [data-demo-login], [data-demo-fill]');
     if (!el) return;
     e.preventDefault(); e.stopImmediatePropagation();
     if (el.disabled) return;
@@ -2802,12 +4509,47 @@
       } else if (el.dataset.deleteSubject) {
         if (!confirm('Xóa môn học ' + el.dataset.deleteSubject + '?')) return;
         await apiRequest('/subjects/' + encodeURIComponent(el.dataset.deleteSubject), { method: 'DELETE' });
+      } else if (el.dataset.deleteCourse) {
+        const cc = el.dataset.deleteCourse;
+        if (!confirm(`Xóa lớp học ${cc} cùng toàn bộ dữ liệu liên quan (học liệu, thông báo, bài tập, diễn đàn, tham gia)?`)) return;
+        const qs = new URLSearchParams({ subject: el.dataset.subject, term: el.dataset.term, name: el.dataset.name });
+        await apiRequest('/classes?' + qs.toString(), { method: 'DELETE' });
+        setFlash('Đã xóa lớp học ' + cc + ' khỏi MySQL.'); await mount(); return;
       } else if (el.dataset.deleteItem) {
         const codeVal = el.dataset.deleteItem;
         if (!confirm('Xóa bài tập/quiz ' + codeVal + '?\n(Hệ thống chỉ cho xóa khi lớp đang học và chưa có sinh viên được chấm điểm.)')) return;
         const qs = new URLSearchParams({ subject: el.dataset.subject, term: el.dataset.term, name: el.dataset.name });
         await apiRequest('/assignments/' + encodeURIComponent(codeVal) + '?' + qs.toString(), { method: 'DELETE' });
         setFlash('Đã xóa bài tập ' + codeVal + ' khỏi MySQL.'); await mount(); return;
+      } else if (el.dataset.removeSubmission) {
+        const itemCode = el.dataset.removeSubmission;
+        if (!confirm('Loại bỏ bài nộp hiện tại của bạn?')) return;
+        const qs = new URLSearchParams({ subject: el.dataset.subject, term: el.dataset.term, name: el.dataset.name, item: itemCode });
+        await apiRequest('/submissions/file?' + qs.toString(), { method: 'DELETE' });
+        setFlash('Đã loại bỏ bài nộp khỏi MySQL.'); await mount(); return;
+      } else if (el.dataset.deleteMaterial) {
+        const codeVal = el.dataset.deleteMaterial;
+        if (!confirm('Xóa học liệu ' + codeVal + '?')) return;
+        const qs = new URLSearchParams({ subject: el.dataset.subject, term: el.dataset.term, name: el.dataset.name });
+        await apiRequest('/materials/' + encodeURIComponent(codeVal) + '?' + qs.toString(), { method: 'DELETE' });
+        setFlash('Đã xóa học liệu ' + codeVal + ' khỏi MySQL.'); await mount(); return;
+      } else if (el.dataset.deleteAnnouncement) {
+        const codeVal = el.dataset.deleteAnnouncement;
+        if (!confirm('Xóa thông báo ' + codeVal + '?')) return;
+        const qs = new URLSearchParams({ subject: el.dataset.subject, term: el.dataset.term, name: el.dataset.name });
+        await apiRequest('/announcements/' + encodeURIComponent(codeVal) + '?' + qs.toString(), { method: 'DELETE' });
+        setFlash('Đã xóa thông báo ' + codeVal + ' khỏi MySQL.'); await mount(); return;
+      } else if (el.dataset.deletePost) {
+        const codeVal = el.dataset.deletePost;
+        if (!confirm('Xóa bài viết ' + codeVal + ' cùng toàn bộ phản hồi con (xóa đệ quy)?')) return;
+        const qs = new URLSearchParams({ subject: el.dataset.subject, term: el.dataset.term, name: el.dataset.name, forum: el.dataset.forum });
+        await apiRequest('/forums/posts/' + encodeURIComponent(codeVal) + '?' + qs.toString(), { method: 'DELETE' });
+        if (el.dataset.after) {
+          setFlash('Đã xóa bài viết ' + codeVal + ' và toàn bộ phản hồi con.');
+          location.href = el.dataset.after;
+          return;
+        }
+        setFlash('Đã xóa bài viết ' + codeVal + ' khỏi MySQL.'); await mount(); return;
       } else throw new Error('Thao tác mock không được phép trong chế độ MySQL.');
       setFlash('Đã cập nhật dữ liệu MySQL.'); await mount();
     });
@@ -2889,7 +4631,10 @@
             <div class="notif-head"><span>Thông báo (${notifs.length})</span></div>
             <div class="notif-list">
               ${notifs.length
-                ? notifs.map((n) => `<a class="notif-item" href="${n.href}"><div>${esc(n.title)}</div><div class="notif-sub">${esc(n.sub)}</div></a>`).join('')
+                ? notifs.map((n) => {
+                    const href = /^(https?:\/\/|\/|\.\.\/)/.test(String(n.href || '')) ? n.href : `${CTX.root}${role}/${n.href || ''}`;
+                    return `<a class="notif-item" href="${esc(href)}"><div>${esc(n.title)}</div><div class="notif-sub">${esc(n.sub)}</div></a>`;
+                  }).join('')
                 : '<div class="p-3 muted">Không có thông báo mới.</div>'}
             </div>
           </div>
@@ -2921,7 +4666,11 @@
       </div></nav>
       ${withDrawer ? renderCourseDrawer() : ''}
       <div id="page" class="drawers">
-        <div id="topofscroll" class="main-inner"><div class="alert alert-info" role="note">TV6 · DỮ LIỆU MYSQL THỬ NGHIỆM · Chưa đối chiếu schema chính thức.</div>${innerHtml}</div>
+        <div id="topofscroll" class="main-inner">${
+          liveSchemaKind === 'official'
+            ? ''
+            : '<div class="alert alert-info" role="note">TV6 · DỮ LIỆU MYSQL THỬ NGHIỆM · Chưa đối chiếu schema chính thức.</div>'
+        }${innerHtml}</div>
         <footer id="page-footer" class="bk-footer">
           <div class="footer-inner">
             <span>BK-LMS · Hệ thống quản lý học tập, Trường Đại học Bách khoa — ĐHQG-HCM</span>

@@ -1,14 +1,12 @@
 'use strict';
-const { TABLES, CO2014_TABLES, ROLES, DEMO_SCHEMA_NAME } = require('../schema-contract');
+const { TABLES, CO2014_TABLES, ROLES, isCo2014Kind, isConfiguredSchema } = require('../schema-contract');
 const { AppError, schemaNotConfigured } = require('../errors');
 
 function createAuthDAL(db, config = {}) {
   const pool = db;
-  const tables = config.kind === 'co2014' ? CO2014_TABLES : TABLES;
+  const tables = isCo2014Kind(config) ? CO2014_TABLES : TABLES;
   const requireDemo = () => {
-    const isolatedDemo = config.kind !== 'co2014' && config.database === DEMO_SCHEMA_NAME;
-    const copiedCo2014 = config.kind === 'co2014' && /^tv6_co2014_test_\d+_\d+$/.test(config.database || '');
-    if ((!isolatedDemo && !copiedCo2014) || config.demoAck !== 'I_UNDERSTAND') throw schemaNotConfigured();
+    if (!isConfiguredSchema(config)) throw schemaNotConfigured();
   };
   async function getByAccount(account, executor = pool) {
     requireDemo();

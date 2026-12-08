@@ -20,6 +20,7 @@ function readConfig(env = process.env) {
     sessionMaxAgeMs: Number(env.SESSION_MAX_AGE_MS || 28800000),
     schemaKind: env.TV6_SCHEMA_KIND || 'demo',
     schemaFile: env.DB_SCHEMA_FILE || '.schema.local.json',
+    allowPlaintextSeedPasswords: env.ALLOW_PLAINTEXT_SEED_PASSWORDS === '1',
   };
 }
 module.exports = { readConfig };

@@ -1,17 +1,16 @@
 'use strict';
 
-const { TABLES, CO2014_TABLES, ROLES, DEMO_SCHEMA_NAME } = require('../schema-contract');
+const { TABLES, CO2014_TABLES, ROLES, isCo2014Kind, isConfiguredSchema } = require('../schema-contract');
 const { AppError, schemaNotConfigured } = require('../errors');
 const { hashPassword } = require('../password');
 const { withTransaction } = require('../db');
 
 function createUserDAL(pool, config = {}, transaction = withTransaction) {
-  const officialCopy = config.kind === 'co2014';
-  const tables = config.kind === 'co2014' ? CO2014_TABLES : TABLES;
+  const officialCopy = isCo2014Kind(config);
+  const usesTestMutex = config.kind !== 'official';
+  const tables = officialCopy ? CO2014_TABLES : TABLES;
   const assertDemo = () => {
-    const isolatedDemo = config.kind !== 'co2014' && config.database === DEMO_SCHEMA_NAME;
-    const copiedCo2014 = config.kind === 'co2014' && /^tv6_co2014_test_\d+_\d+$/.test(config.database || '');
-    if ((!isolatedDemo && !copiedCo2014) || config.demoAck !== 'I_UNDERSTAND') throw schemaNotConfigured();
+    if (!isConfiguredSchema(config)) throw schemaNotConfigured();
   };
   const roleKeyFor = (input) => {
     const role = input?.roleKey || input?.role;
@@ -74,6 +73,7 @@ function createUserDAL(pool, config = {}, transaction = withTransaction) {
     for (const phone of phones) await conn.execute(`INSERT INTO ${tables.phones} (TenTaiKhoan,SoDienThoai) VALUES (?,?)`, [account, phone]);
   }
   async function lockDemoMutex(conn) {
+    if (!usesTestMutex) return;
     await conn.execute('SELECT Id FROM TV6_TEST_MUTEX WHERE Id=1 FOR UPDATE');
   }
   async function insertRole(conn, account, roleKey, code, managerAdminCode = null) {

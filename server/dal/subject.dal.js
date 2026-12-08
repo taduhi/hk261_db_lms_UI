@@ -1,16 +1,15 @@
 'use strict';
 
-const { TABLES, CO2014_TABLES, DEMO_SCHEMA_NAME } = require('../schema-contract');
+const { TABLES, CO2014_TABLES, isCo2014Kind, isConfiguredSchema } = require('../schema-contract');
 const { AppError, schemaNotConfigured } = require('../errors');
 const { withTransaction } = require('../db');
 
 function createSubjectDAL(pool, config = {}, transaction = withTransaction) {
-  const officialCopy = config.kind === 'co2014';
+  const officialCopy = isCo2014Kind(config);
+  const usesTestMutex = config.kind !== 'official';
   const tables = officialCopy ? CO2014_TABLES : TABLES;
   const assertDemo = () => {
-    const isolatedDemo = !officialCopy && config.database === DEMO_SCHEMA_NAME;
-    const copiedCo2014 = officialCopy && /^tv6_co2014_test_\d+_\d+$/.test(config.database || '');
-    if ((!isolatedDemo && !copiedCo2014) || config.demoAck !== 'I_UNDERSTAND') throw schemaNotConfigured();
+    if (!isConfiguredSchema(config)) throw schemaNotConfigured();
   };
   async function listSubjects() {
     assertDemo();
@@ -29,6 +28,7 @@ function createSubjectDAL(pool, config = {}, transaction = withTransaction) {
   }
   async function getByCode(code) { return (await listSubjects()).find((subject) => subject.code === code) || null; }
   async function lockDemoMutex(conn) {
+    if (!usesTestMutex) return;
     await conn.execute('SELECT Id FROM TV6_TEST_MUTEX WHERE Id=1 FOR UPDATE');
   }
   async function setAdmins(conn, code, adminCodes) {
@@ -96,7 +96,18 @@ function createSubjectDAL(pool, config = {}, transaction = withTransaction) {
       if (!rows.length) throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy môn học.');
       const [classes] = await conn.execute(`SELECT 1 FROM ${tables.classes} WHERE MaMon=? LIMIT 1`, [code]);
       if (classes.length) throw new AppError(409, 'SUBJECT_HAS_CLASSES', 'Không thể xóa môn học đang có lớp trực thuộc.');
-      await conn.execute(`DELETE FROM ${tables.subjects} WHERE MaMon=?`, [code]);
+      if (config.kind === 'official') {
+        // Đồng bộ với trigger trg_quan_ly_mon_last_admin_bd trong 30_part2_2_1_triggers_business.sql
+        await conn.query('SET @bypass_last_admin_check = 1');
+        try {
+          await conn.execute(`DELETE FROM ${tables.subjectAdmins} WHERE MaMon=?`, [code]);
+          await conn.execute(`DELETE FROM ${tables.subjects} WHERE MaMon=?`, [code]);
+        } finally {
+          await conn.query('SET @bypass_last_admin_check = 0');
+        }
+      } else {
+        await conn.execute(`DELETE FROM ${tables.subjects} WHERE MaMon=?`, [code]);
+      }
     }, pool);
     return { ok: true };
   }

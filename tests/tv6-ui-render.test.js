@@ -54,7 +54,8 @@ test('TV6 fails visibly on API errors and isolates unfinished modules', async ()
   const offline = await renderPage('', 'login', null, true);
   assert.match(offline.html, /Chưa tải được dữ liệu/);
   assert.doesNotMatch(offline.html, /demo-pass|phuong.buimilsia/);
-  const otherModule = await renderPage('admin', 'courses', admin);
+  const student = { ...admin, role: 'Sinh viên', roleKey: 'student', code: '230001' };
+  const otherModule = await renderPage('student', 'unmapped-module', student);
   assert.match(otherModule.html, /Chức năng chưa tích hợp/);
   const login = await renderPage('', 'login', null);
   assert.match(login.html, /data-login/);

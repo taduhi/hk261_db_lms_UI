@@ -1,6 +1,6 @@
 'use strict';
 
-const { TABLES, CO2014_TABLES, DEMO_SCHEMA_NAME } = require('../schema-contract');
+const { TABLES, CO2014_TABLES, isCo2014Kind, isConfiguredSchema } = require('../schema-contract');
 const { AppError, schemaNotConfigured } = require('../errors');
 const { withTransaction } = require('../db');
 
@@ -100,13 +100,11 @@ function toDto(row, attachments = [], extras = {}) {
  * đồng thời hỗ trợ listByClass gọi sp_TimKiemBaiTapTheoLop (phối hợp TV2).
  */
 function createAssignmentDAL(pool, config = {}, transaction = withTransaction) {
-  const officialCopy = config.kind === 'co2014';
+  const officialCopy = isCo2014Kind(config);
   const tables = officialCopy ? CO2014_TABLES : TABLES;
 
   const assertConfigured = () => {
-    const isolatedDemo = !officialCopy && config.database === DEMO_SCHEMA_NAME;
-    const copiedCo2014 = officialCopy && /^tv6_co2014_test_\d+_\d+$/.test(config.database || '');
-    if ((!isolatedDemo && !copiedCo2014) || config.demoAck !== 'I_UNDERSTAND') {
+    if (!isConfiguredSchema(config)) {
       throw schemaNotConfigured();
     }
   };

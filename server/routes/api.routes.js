@@ -1,11 +1,14 @@
-﻿'use strict';
+'use strict';
 
 const { AppError } = require('../errors');
 const { buildAuthRouter, asyncRoute, sendData, csrf } = require('./auth.routes');
 
 function buildApiRouter(express, deps) {
   const router = express.Router();
-  const { authDAL, userDAL, subjectDAL, classDAL, gradebookDAL, assignmentDAL } = deps;
+  const {
+    authDAL, userDAL, subjectDAL, classDAL, gradebookDAL, assignmentDAL, dashboardDAL, submissionQuizDAL,
+    materialDAL, announcementDAL, forumDAL,
+  } = deps;
   const requireAuth = (req, _res, next) => req.user
     ? next()
     : next(new AppError(401, 'AUTH_REQUIRED', 'Vui lòng đăng nhập.'));
@@ -198,6 +201,365 @@ function buildApiRouter(express, deps) {
     });
     if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không phụ trách lớp học phần này.');
     sendData(res, await assignmentDAL.delete(classKey, req.params.code, req.user.code));
+  }));
+
+  /* ---------- TV5 (Như): Quản lý Lớp học phần (SP2 2.3), Thành viên & Dashboard/Thông báo ---------- */
+  router.get('/classes', requireAdmin, asyncRoute(async (req, res) => {
+    const [classes, terms] = await Promise.all([
+      classDAL.listAllClasses({
+        hocKy: req.query.term ?? req.query.hocKy ?? '',
+        trangThai: req.query.status ?? req.query.trangThai ?? '',
+        tuKhoa: req.query.keyword ?? req.query.tuKhoa ?? '',
+        minSiSo: req.query.minSiSo,
+      }),
+      classDAL.listDistinctTerms(),
+    ]);
+    sendData(res, { classes, terms, demoOnly: deps.schemaKind !== 'co2014' });
+  }));
+
+  router.get('/classes/detail', requireAdmin, asyncRoute(async (req, res) => {
+    const classKey = readClassParams(req.query);
+    const detail = await classDAL.getClassDetail(classKey);
+    if (!detail) throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy lớp học phần.');
+    sendData(res, detail);
+  }));
+
+  router.post('/classes', requireAdmin, csrf, asyncRoute(async (req, res) => {
+    sendData(res, await classDAL.createClass(req.body || {}), 201);
+  }));
+
+  const handleClassUpdate = asyncRoute(async (req, res) => {
+    const body = req.body || {};
+    const classKey = readClassBodyOrQuery(body.subject || body.maMon ? body : req.query);
+    sendData(res, await classDAL.updateClass(classKey, body));
+  });
+  router.patch('/classes', requireAdmin, csrf, handleClassUpdate);
+  router.put('/classes', requireAdmin, csrf, handleClassUpdate);
+
+  router.delete('/classes', requireAdmin, csrf, asyncRoute(async (req, res) => {
+    const classKey = readClassBodyOrQuery(req.query.subject || req.query.maMon ? req.query : req.body);
+    sendData(res, await classDAL.deleteClass(classKey));
+  }));
+
+  router.get('/classes/members', requireAuth, asyncRoute(async (req, res) => {
+    if (!['lecturer', 'admin'].includes(req.user.roleKey)) {
+      throw new AppError(403, 'FORBIDDEN', 'Chỉ giảng viên phụ trách hoặc quản trị viên xem được danh sách thành viên lớp.');
+    }
+    const classKey = readClassParams(req.query);
+    const ok = await authDAL.checkClassAccess({
+      role: req.user.roleKey,
+      userCode: req.user.code,
+      classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop],
+    });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không có quyền xem thành viên lớp học phần này.');
+    sendData(res, await classDAL.listClassMembers(classKey));
+  }));
+
+  router.get('/dashboard/admin', requireAdmin, asyncRoute(async (_req, res) => {
+    sendData(res, await dashboardDAL.getAdminStats());
+  }));
+
+  router.get('/dashboard/student', requireAuth, asyncRoute(async (req, res) => {
+    if (req.user.roleKey !== 'student') {
+      throw new AppError(403, 'FORBIDDEN', 'Chỉ sinh viên xem được mốc thời gian học tập cá nhân.');
+    }
+    const timeline = await dashboardDAL.getStudentTimeline(req.user.code);
+    sendData(res, { timeline, demoOnly: deps.schemaKind !== 'co2014' });
+  }));
+
+  router.get('/dashboard/lecturer', requireAuth, asyncRoute(async (req, res) => {
+    if (req.user.roleKey !== 'lecturer') {
+      throw new AppError(403, 'FORBIDDEN', 'Chỉ giảng viên xem được thống kê bài chờ chấm.');
+    }
+    sendData(res, await dashboardDAL.getLecturerPendingGrading(req.user.code, {
+      hocKy: req.query.term ?? req.query.hocKy ?? '',
+      minPending: req.query.minPending,
+    }));
+  }));
+
+  router.get('/notifications', requireAuth, asyncRoute(async (req, res) => {
+    sendData(res, await dashboardDAL.getNotificationsForUser(req.user));
+  }));
+
+  /* ---------- TV3 (Thư): Nộp bài file, Làm Quiz (fn_TinhDiemCuoiQuiz) & Chấm điểm hàng loạt ---------- */
+  router.get('/submissions/file', requireAuth, asyncRoute(async (req, res) => {
+    if (req.user.roleKey !== 'student') {
+      throw new AppError(403, 'FORBIDDEN', 'Chỉ sinh viên xem được bài nộp cá nhân tại đây.');
+    }
+    const classKey = readClassParams(req.query);
+    const ok = await authDAL.checkClassAccess({ role: 'student', userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không thuộc lớp học phần này.');
+    const maBaiTap = String(req.query.item || req.query.maBaiTap || '').trim() || null;
+    sendData(res, await submissionQuizDAL.getFileSubmission({ ...classKey, maBaiTap }, req.user.code));
+  }));
+
+  router.post('/submissions/file', requireAuth, csrf, asyncRoute(async (req, res) => {
+    if (req.user.roleKey !== 'student') {
+      throw new AppError(403, 'FORBIDDEN', 'Chỉ sinh viên mới được nộp bài tập.');
+    }
+    const body = req.body || {};
+    const classKey = readClassBodyOrQuery(body);
+    const ok = await authDAL.checkClassAccess({ role: 'student', userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không thuộc lớp học phần này.');
+    const maBaiTap = String(body.item || body.maBaiTap || '').trim() || null;
+    sendData(res, await submissionQuizDAL.upsertFileSubmission({ ...classKey, maBaiTap }, req.user.code, body), 201);
+  }));
+
+  router.delete('/submissions/file', requireAuth, csrf, asyncRoute(async (req, res) => {
+    if (req.user.roleKey !== 'student') {
+      throw new AppError(403, 'FORBIDDEN', 'Chỉ sinh viên mới được xóa bài nộp cá nhân.');
+    }
+    const source = req.query.subject || req.query.maMon ? req.query : req.body;
+    const classKey = readClassBodyOrQuery(source);
+    const ok = await authDAL.checkClassAccess({ role: 'student', userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không thuộc lớp học phần này.');
+    const maBaiTap = String(source?.item || source?.maBaiTap || '').trim();
+    if (!maBaiTap) throw new AppError(422, 'VALIDATION_ERROR', 'Thiếu mã bài tập (item).');
+    sendData(res, await submissionQuizDAL.deleteFileSubmission({ ...classKey, maBaiTap }, req.user.code));
+  }));
+
+  router.get('/quiz/attempts', requireAuth, asyncRoute(async (req, res) => {
+    if (req.user.roleKey !== 'student') {
+      throw new AppError(403, 'FORBIDDEN', 'Chỉ sinh viên xem được lịch sử làm bài Quiz tại đây.');
+    }
+    const classKey = readClassParams(req.query);
+    const ok = await authDAL.checkClassAccess({ role: 'student', userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không thuộc lớp học phần này.');
+    const maBaiTap = String(req.query.item || req.query.maBaiTap || '').trim() || null;
+    sendData(res, await submissionQuizDAL.listQuizAttempts({ ...classKey, maBaiTap }, req.user.code));
+  }));
+
+  router.post('/quiz/attempts', requireAuth, csrf, asyncRoute(async (req, res) => {
+    if (req.user.roleKey !== 'student') {
+      throw new AppError(403, 'FORBIDDEN', 'Chỉ sinh viên mới được thực hiện bài làm Quiz.');
+    }
+    const body = req.body || {};
+    const classKey = readClassBodyOrQuery(body);
+    const ok = await authDAL.checkClassAccess({ role: 'student', userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không thuộc lớp học phần này.');
+    const maBaiTap = String(body.item || body.maBaiTap || '').trim() || null;
+    sendData(res, await submissionQuizDAL.createQuizAttempt({ ...classKey, maBaiTap }, req.user.code, body), 201);
+  }));
+
+  router.get('/submissions/grading', requireAuth, asyncRoute(async (req, res) => {
+    if (req.user.roleKey !== 'lecturer') {
+      throw new AppError(403, 'FORBIDDEN', 'Chỉ giảng viên mới được xem trang chấm điểm lớp.');
+    }
+    const classKey = readClassParams(req.query);
+    const ok = await authDAL.checkClassAccess({ role: 'lecturer', userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không phụ trách lớp học phần này.');
+    const base = await submissionQuizDAL.listClassItemsForGrading(classKey);
+    if (base.demoOnly || !base.items.length) {
+      return sendData(res, { ...base, selected: null, rows: [] });
+    }
+    const requestedItem = String(req.query.item || req.query.maBaiTap || '').trim();
+    const chosen = (requestedItem && base.items.find((x) => x.maBaiTap === requestedItem))
+      || base.items.find((x) => x.loaiBaiTap === 'BAI_NOP_FILE')
+      || base.items[0];
+    const detail = chosen.loaiBaiTap === 'QUIZ'
+      ? await submissionQuizDAL.listQuizSummaryForGrading({ ...classKey, maBaiTap: chosen.maBaiTap })
+      : await submissionQuizDAL.listFileSubmissionsForGrading({ ...classKey, maBaiTap: chosen.maBaiTap });
+    sendData(res, {
+      classInfo: base.classInfo,
+      items: base.items,
+      selected: detail.assignment,
+      rows: detail.rows,
+      demoOnly: false,
+    });
+  }));
+
+  router.post('/submissions/grade-batch', requireAuth, csrf, asyncRoute(async (req, res) => {
+    if (req.user.roleKey !== 'lecturer') {
+      throw new AppError(403, 'FORBIDDEN', 'Chỉ giảng viên mới được lưu bảng điểm chấm.');
+    }
+    const body = req.body || {};
+    const classKey = readClassBodyOrQuery(body);
+    const ok = await authDAL.checkClassAccess({ role: 'lecturer', userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không phụ trách lớp học phần này.');
+    const maBaiTap = String(body.item || body.maBaiTap || '').trim();
+    if (!maBaiTap) throw new AppError(422, 'VALIDATION_ERROR', 'Thiếu mã bài tập/quiz cần chấm (item).');
+    sendData(res, await submissionQuizDAL.saveGradesBatch({ ...classKey, maBaiTap }, body.grades));
+  }));
+
+  /* ---------- TV2 (Nhân): Học liệu, Thông báo, Diễn đàn & Tổng quan lớp học ---------- */
+  router.get('/course/overview', requireAuth, asyncRoute(async (req, res) => {
+    const classKey = readClassParams(req.query);
+    const ok = await authDAL.checkClassAccess({
+      role: req.user.roleKey, userCode: req.user.code,
+      classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop],
+    });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không có quyền truy cập lớp học phần này.');
+    const [classInfo, announcements, materials, assignmentsData, forums] = await Promise.all([
+      classDAL.getClassDetail(classKey),
+      announcementDAL.listByClass(classKey),
+      materialDAL.listByClass(classKey),
+      assignmentDAL.listByClass(classKey, { loaiBaiTap: 'ALL', tuKhoa: '', sapXep: 'HAN_NOP' }),
+      forumDAL.listForumsByClass(classKey),
+    ]);
+    sendData(res, {
+      classInfo,
+      announcements,
+      materials,
+      assignments: assignmentsData.items || [],
+      totalWeight: assignmentsData.totalWeight ?? 0,
+      forums,
+      demoOnly: Boolean(assignmentsData.demoOnly),
+    });
+  }));
+
+  router.get('/materials', requireAuth, asyncRoute(async (req, res) => {
+    const classKey = readClassParams(req.query);
+    const ok = await authDAL.checkClassAccess({ role: req.user.roleKey, userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không có quyền truy cập lớp học phần này.');
+    const [classInfo, materials] = await Promise.all([
+      classDAL.getClassDetail(classKey),
+      materialDAL.listByClass(classKey),
+    ]);
+    sendData(res, { classInfo, materials, demoOnly: !['co2014', 'official'].includes(deps.schemaKind) });
+  }));
+
+  router.post('/materials', requireAuth, csrf, asyncRoute(async (req, res) => {
+    if (req.user.roleKey !== 'lecturer') throw new AppError(403, 'FORBIDDEN', 'Chỉ giảng viên mới được tạo học liệu.');
+    const body = req.body || {};
+    const classKey = readClassBodyOrQuery(body);
+    const ok = await authDAL.checkClassAccess({ role: 'lecturer', userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không phụ trách lớp học phần này.');
+    sendData(res, await materialDAL.create(classKey, body, req.user.code), 201);
+  }));
+
+  const handleMaterialUpdate = asyncRoute(async (req, res) => {
+    if (req.user.roleKey !== 'lecturer') throw new AppError(403, 'FORBIDDEN', 'Chỉ giảng viên mới được sửa học liệu.');
+    const body = req.body || {};
+    const classKey = readClassBodyOrQuery(body.subject || body.maMon ? body : req.query);
+    const ok = await authDAL.checkClassAccess({ role: 'lecturer', userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không phụ trách lớp học phần này.');
+    sendData(res, await materialDAL.update({ ...classKey, maHocLieu: req.params.code }, body));
+  });
+  router.put('/materials/:code', requireAuth, csrf, handleMaterialUpdate);
+  router.patch('/materials/:code', requireAuth, csrf, handleMaterialUpdate);
+
+  router.delete('/materials/:code', requireAuth, csrf, asyncRoute(async (req, res) => {
+    if (req.user.roleKey !== 'lecturer') throw new AppError(403, 'FORBIDDEN', 'Chỉ giảng viên mới được xóa học liệu.');
+    const classKey = readClassBodyOrQuery(req.query.subject || req.query.maMon ? req.query : req.body);
+    const ok = await authDAL.checkClassAccess({ role: 'lecturer', userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không phụ trách lớp học phần này.');
+    sendData(res, await materialDAL.delete({ ...classKey, maHocLieu: req.params.code }));
+  }));
+
+  router.get('/announcements', requireAuth, asyncRoute(async (req, res) => {
+    const classKey = readClassParams(req.query);
+    const ok = await authDAL.checkClassAccess({ role: req.user.roleKey, userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không có quyền truy cập lớp học phần này.');
+    const [classInfo, announcements] = await Promise.all([
+      classDAL.getClassDetail(classKey),
+      announcementDAL.listByClass(classKey),
+    ]);
+    sendData(res, { classInfo, announcements, demoOnly: !['co2014', 'official'].includes(deps.schemaKind) });
+  }));
+
+  router.post('/announcements', requireAuth, csrf, asyncRoute(async (req, res) => {
+    if (req.user.roleKey !== 'lecturer') throw new AppError(403, 'FORBIDDEN', 'Chỉ giảng viên mới được tạo thông báo.');
+    const body = req.body || {};
+    const classKey = readClassBodyOrQuery(body);
+    const ok = await authDAL.checkClassAccess({ role: 'lecturer', userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không phụ trách lớp học phần này.');
+    sendData(res, await announcementDAL.create(classKey, body, req.user.code), 201);
+  }));
+
+  const handleAnnouncementUpdate = asyncRoute(async (req, res) => {
+    if (req.user.roleKey !== 'lecturer') throw new AppError(403, 'FORBIDDEN', 'Chỉ giảng viên mới được sửa thông báo.');
+    const body = req.body || {};
+    const classKey = readClassBodyOrQuery(body.subject || body.maMon ? body : req.query);
+    const ok = await authDAL.checkClassAccess({ role: 'lecturer', userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không phụ trách lớp học phần này.');
+    sendData(res, await announcementDAL.update({ ...classKey, maThongBao: req.params.code }, body));
+  });
+  router.put('/announcements/:code', requireAuth, csrf, handleAnnouncementUpdate);
+  router.patch('/announcements/:code', requireAuth, csrf, handleAnnouncementUpdate);
+
+  router.delete('/announcements/:code', requireAuth, csrf, asyncRoute(async (req, res) => {
+    if (req.user.roleKey !== 'lecturer') throw new AppError(403, 'FORBIDDEN', 'Chỉ giảng viên mới được xóa thông báo.');
+    const classKey = readClassBodyOrQuery(req.query.subject || req.query.maMon ? req.query : req.body);
+    const ok = await authDAL.checkClassAccess({ role: 'lecturer', userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không phụ trách lớp học phần này.');
+    sendData(res, await announcementDAL.delete({ ...classKey, maThongBao: req.params.code }));
+  }));
+
+  router.get('/forums', requireAuth, asyncRoute(async (req, res) => {
+    const classKey = readClassParams(req.query);
+    const ok = await authDAL.checkClassAccess({ role: req.user.roleKey, userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không có quyền truy cập diễn đàn lớp này.');
+    const [classInfo, forums] = await Promise.all([
+      classDAL.getClassDetail(classKey),
+      forumDAL.listForumsByClass(classKey),
+    ]);
+    const requestedForum = String(req.query.forum || '').trim();
+    const activeForum = (requestedForum && forums.find((f) => f.maForum === requestedForum)) || forums[0] || null;
+    const posts = activeForum
+      ? await forumDAL.listPostsByForum({ ...classKey, maForum: activeForum.maForum })
+      : [];
+    sendData(res, { classInfo, forums, activeForum, posts, demoOnly: !['co2014', 'official'].includes(deps.schemaKind) });
+  }));
+
+  router.post('/forums', requireAuth, csrf, asyncRoute(async (req, res) => {
+    if (req.user.roleKey !== 'lecturer') throw new AppError(403, 'FORBIDDEN', 'Chỉ giảng viên mới được tạo diễn đàn mới.');
+    const body = req.body || {};
+    const classKey = readClassBodyOrQuery(body);
+    const ok = await authDAL.checkClassAccess({ role: 'lecturer', userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không phụ trách lớp học phần này.');
+    sendData(res, await forumDAL.createForum(classKey, body, req.user.code), 201);
+  }));
+
+  router.get('/forums/post', requireAuth, asyncRoute(async (req, res) => {
+    const classKey = readClassParams(req.query);
+    const ok = await authDAL.checkClassAccess({ role: req.user.roleKey, userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không có quyền xem bài viết lớp này.');
+    const maForum = String(req.query.forum || '').trim();
+    const maBaiViet = String(req.query.post || '').trim();
+    if (!maForum || !maBaiViet) throw new AppError(422, 'VALIDATION_ERROR', 'Thiếu mã diễn đàn (forum) hoặc mã bài viết (post).');
+    const [classInfo, forums, detail] = await Promise.all([
+      classDAL.getClassDetail(classKey),
+      forumDAL.listForumsByClass(classKey),
+      forumDAL.getPostDetail({ ...classKey, maForum, maBaiViet }),
+    ]);
+    if (!detail) throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy bài viết trong diễn đàn.');
+    sendData(res, {
+      classInfo,
+      forum: forums.find((f) => f.maForum === maForum) || null,
+      ...detail,
+    });
+  }));
+
+  router.post('/forums/posts', requireAuth, csrf, asyncRoute(async (req, res) => {
+    const body = req.body || {};
+    const classKey = readClassBodyOrQuery(body);
+    const ok = await authDAL.checkClassAccess({ role: req.user.roleKey, userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không có quyền đăng bài trong lớp này.');
+    const maForum = String(body.forum || body.maForum || '').trim();
+    if (!maForum) throw new AppError(422, 'VALIDATION_ERROR', 'Thiếu mã diễn đàn (forum).');
+    sendData(res, await forumDAL.createPost({ ...classKey, maForum }, body, req.user), 201);
+  }));
+
+  const handlePostUpdate = asyncRoute(async (req, res) => {
+    const body = req.body || {};
+    const classKey = readClassBodyOrQuery(body.subject || body.maMon ? body : req.query);
+    const ok = await authDAL.checkClassAccess({ role: req.user.roleKey, userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không có quyền sửa bài viết lớp này.');
+    const maForum = String(body.forum || body.maForum || req.query.forum || '').trim();
+    if (!maForum) throw new AppError(422, 'VALIDATION_ERROR', 'Thiếu mã diễn đàn (forum).');
+    sendData(res, await forumDAL.updatePost({ ...classKey, maForum, maBaiViet: req.params.code }, body, req.user));
+  });
+  router.put('/forums/posts/:code', requireAuth, csrf, handlePostUpdate);
+  router.patch('/forums/posts/:code', requireAuth, csrf, handlePostUpdate);
+
+  router.delete('/forums/posts/:code', requireAuth, csrf, asyncRoute(async (req, res) => {
+    const source = req.query.subject || req.query.maMon ? req.query : req.body;
+    const classKey = readClassBodyOrQuery(source);
+    const ok = await authDAL.checkClassAccess({ role: req.user.roleKey, userCode: req.user.code, classKey: [classKey.maMon, classKey.hocKy, classKey.tenLop] });
+    if (!ok) throw new AppError(403, 'FORBIDDEN', 'Bạn không có quyền xóa bài viết lớp này.');
+    const maForum = String(source?.forum || source?.maForum || '').trim();
+    if (!maForum) throw new AppError(422, 'VALIDATION_ERROR', 'Thiếu mã diễn đàn (forum).');
+    sendData(res, await forumDAL.deletePost({ ...classKey, maForum, maBaiViet: req.params.code }, req.user));
   }));
 
   return router;

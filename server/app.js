@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 const express = require('express');
 const session = require('express-session');
@@ -10,6 +10,11 @@ const { createSubjectDAL } = require('./dal/subject.dal');
 const { createClassDAL } = require('./dal/class.dal');
 const { createGradebookDAL } = require('./dal/gradebook.dal');
 const { createAssignmentDAL } = require('./dal/assignment.dal');
+const { createDashboardDAL } = require('./dal/dashboard.dal');
+const { createSubmissionQuizDAL } = require('./dal/submission-quiz.dal');
+const { createMaterialDAL } = require('./dal/material.dal');
+const { createAnnouncementDAL } = require('./dal/announcement.dal');
+const { createForumDAL } = require('./dal/forum.dal');
 const { withTransaction } = require('./db');
 const { buildApiRouter } = require('./routes/api.routes');
 const { AppError, errorHandler } = require('./errors');
@@ -27,9 +32,14 @@ function createApp({ pool, config, rootDir = path.resolve(__dirname, '..') } = {
   const authDAL = createAuthDAL(pool, dalConfig);
   const userDAL = createUserDAL(pool, dalConfig, withTransaction);
   const subjectDAL = createSubjectDAL(pool, dalConfig, withTransaction);
-  const classDAL = createClassDAL(pool, dalConfig);
+  const classDAL = createClassDAL(pool, dalConfig, withTransaction);
   const gradebookDAL = createGradebookDAL(pool, dalConfig);
   const assignmentDAL = createAssignmentDAL(pool, dalConfig, withTransaction);
+  const dashboardDAL = createDashboardDAL(pool, dalConfig);
+  const submissionQuizDAL = createSubmissionQuizDAL(pool, dalConfig, withTransaction);
+  const materialDAL = createMaterialDAL(pool, dalConfig, withTransaction);
+  const announcementDAL = createAnnouncementDAL(pool, dalConfig, withTransaction);
+  const forumDAL = createForumDAL(pool, dalConfig, withTransaction);
 
   // Resolve the current account from MySQL for every authenticated request, so a
   // disabled/deleted account loses access even while its old cookie still exists.
@@ -53,7 +63,12 @@ function createApp({ pool, config, rootDir = path.resolve(__dirname, '..') } = {
       res.status(503).json({ data: { status: 'degraded', database: 'unavailable', demo: true } });
     }
   });
-  app.use('/api', buildApiRouter(express, { authDAL, userDAL, subjectDAL, classDAL, gradebookDAL, assignmentDAL, schemaKind: config.schemaKind || 'demo' }));
+  app.use('/api', buildApiRouter(express, {
+    authDAL, userDAL, subjectDAL, classDAL, gradebookDAL, assignmentDAL, dashboardDAL, submissionQuizDAL,
+    materialDAL, announcementDAL, forumDAL,
+    schemaKind: config.schemaKind || 'demo',
+    allowPlaintextSeedPasswords: Boolean(config.allowPlaintextSeedPasswords),
+  }));
 
   app.use('/assets', express.static(path.join(rootDir, 'assets'), {
     dotfiles: 'deny', fallthrough: true, index: false, immutable: false,
