@@ -1,0 +1,81 @@
+﻿'use strict';
+
+const express = require('express');
+const session = require('express-session');
+const path = require('node:path');
+const fs = require('node:fs');
+const { createAuthDAL } = require('./dal/auth.dal');
+const { createUserDAL } = require('./dal/user.dal');
+const { createSubjectDAL } = require('./dal/subject.dal');
+const { createClassDAL } = require('./dal/class.dal');
+const { withTransaction } = require('./db');
+const { buildApiRouter } = require('./routes/api.routes');
+const { AppError, errorHandler } = require('./errors');
+
+function createApp({ pool, config, rootDir = path.resolve(__dirname, '..') } = {}) {
+  if (!pool || !config) throw new Error('createApp requires a MySQL pool and validated config.');
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '64kb' }));
+  app.use(session({
+    name: 'lms.sid', secret: config.sessionSecret, resave: false, saveUninitialized: false, rolling: true,
+    cookie: { httpOnly: true, sameSite: 'lax', secure: config.env === 'production', maxAge: config.sessionMaxAgeMs, path: '/' },
+  }));
+  const dalConfig = { database: config.db.database, demoAck: config.demoSchemaAck, kind: config.schemaKind || 'demo' };
+  const authDAL = createAuthDAL(pool, dalConfig);
+  const userDAL = createUserDAL(pool, dalConfig, withTransaction);
+  const subjectDAL = createSubjectDAL(pool, dalConfig, withTransaction);
+  const classDAL = createClassDAL(pool, dalConfig);
+
+  // Resolve the current account from MySQL for every authenticated request, so a
+  // disabled/deleted account loses access even while its old cookie still exists.
+  app.use(async (req, _res, next) => {
+    if (!req.session.account) return next();
+    try {
+      req.user = await authDAL.getActiveSessionUser(req.session.account);
+      if (!req.user) {
+        req.session.destroy(() => {});
+        return next();
+      }
+      next();
+    } catch (error) { next(error); }
+  });
+
+  app.get('/api/health', async (_req, res) => {
+    try {
+      await pool.query('SELECT 1');
+      res.json({ data: { status: 'ok', database: 'ok', demo: true } });
+    } catch {
+      res.status(503).json({ data: { status: 'degraded', database: 'unavailable', demo: true } });
+    }
+  });
+  app.use('/api', buildApiRouter(express, { authDAL, userDAL, subjectDAL, classDAL, schemaKind: config.schemaKind || 'demo' }));
+
+  app.use('/assets', express.static(path.join(rootDir, 'assets'), {
+    dotfiles: 'deny', fallthrough: true, index: false, immutable: false,
+    maxAge: config.env === 'production' ? '1h' : 0,
+  }));
+  app.get('/', (_req, res) => res.sendFile(path.join(rootDir, 'index.html')));
+  app.get(/\.html$/, (req, res, next) => {
+    let relative;
+    try { relative = decodeURIComponent(req.path).replace(/^\/+/, ''); }
+    catch { return next(new AppError(400, 'BAD_PATH', 'Đường dẫn trang không hợp lệ.')); }
+    const parts = relative.split(/[\\/]+/);
+    const allowedRootPages = new Set(['index.html', 'login.html', 'sitemap.html']);
+    const allowedSection = ['admin', 'student', 'lecturer'].includes(parts[0]);
+    const target = path.resolve(rootDir, relative);
+    const insideRoot = target.startsWith(`${path.resolve(rootDir)}${path.sep}`);
+    if (!insideRoot || (!allowedRootPages.has(relative) && !allowedSection) || !fs.existsSync(target) || !fs.statSync(target).isFile()) {
+      return next(new AppError(404, 'NOT_FOUND', 'Không tìm thấy trang.'));
+    }
+    res.sendFile(target);
+  });
+  app.use((req, _res, next) => {
+    const api = req.path.startsWith('/api/');
+    next(new AppError(404, 'NOT_FOUND', api ? 'Không tìm thấy API.' : 'Không tìm thấy trang.'));
+  });
+  app.use(errorHandler);
+  return app;
+}
+
+module.exports = { createApp };

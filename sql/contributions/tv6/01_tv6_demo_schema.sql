@@ -1,0 +1,154 @@
+-- TV6 DEMO ONLY: synthetic fixture schema, not the team's canonical schema.
+-- Import into a newly created, empty database whose name starts with tv6_demo_test_.
+-- This file does not create/drop a database and contains no destructive DDL.
+-- MySQL 8.0.16+ (InnoDB, utf8mb4) is required.
+
+CREATE TABLE TV6_TEST_MUTEX (
+  Id TINYINT UNSIGNED NOT NULL PRIMARY KEY
+) ENGINE=InnoDB;
+
+INSERT INTO TV6_TEST_MUTEX (Id) VALUES (1);
+
+CREATE TABLE TV6_DEMO_METADATA (
+  DemoKey VARCHAR(64) NOT NULL PRIMARY KEY,
+  SchemaVersion VARCHAR(16) NOT NULL,
+  WarningText VARCHAR(255) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE NGUOI_DUNG (
+  TenTaiKhoan VARCHAR(64) NOT NULL PRIMARY KEY,
+  Email VARCHAR(254) NOT NULL UNIQUE,
+  Ho VARCHAR(100) NOT NULL,
+  Ten VARCHAR(100) NOT NULL,
+  MatKhau VARCHAR(255) NOT NULL,
+  TrangThai ENUM('Active', 'Inactive') NOT NULL DEFAULT 'Active'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE QUAN_TRI_VIEN (
+  MaCanBo VARCHAR(32) NOT NULL PRIMARY KEY,
+  TenTaiKhoan VARCHAR(64) NOT NULL UNIQUE,
+  CONSTRAINT fk_tv6_qtv_user FOREIGN KEY (TenTaiKhoan)
+    REFERENCES NGUOI_DUNG (TenTaiKhoan) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE GIANG_VIEN (
+  MaGiangVien VARCHAR(32) NOT NULL PRIMARY KEY,
+  TenTaiKhoan VARCHAR(64) NOT NULL UNIQUE,
+  CONSTRAINT fk_tv6_gv_user FOREIGN KEY (TenTaiKhoan)
+    REFERENCES NGUOI_DUNG (TenTaiKhoan) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE SINH_VIEN (
+  MSSV VARCHAR(32) NOT NULL PRIMARY KEY,
+  TenTaiKhoan VARCHAR(64) NOT NULL UNIQUE,
+  CONSTRAINT fk_tv6_sv_user FOREIGN KEY (TenTaiKhoan)
+    REFERENCES NGUOI_DUNG (TenTaiKhoan) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE SO_DIEN_THOAI (
+  TenTaiKhoan VARCHAR(64) NOT NULL,
+  SoDienThoai VARCHAR(24) NOT NULL,
+  PRIMARY KEY (TenTaiKhoan, SoDienThoai),
+  CONSTRAINT fk_tv6_phone_user FOREIGN KEY (TenTaiKhoan)
+    REFERENCES NGUOI_DUNG (TenTaiKhoan) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE KHOA (
+  MaKhoa VARCHAR(32) NOT NULL PRIMARY KEY,
+  TenKhoa VARCHAR(120) NOT NULL UNIQUE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE MON_HOC (
+  MaMon VARCHAR(32) NOT NULL PRIMARY KEY,
+  TenMon VARCHAR(160) NOT NULL,
+  MaKhoa VARCHAR(32) NOT NULL,
+  CONSTRAINT fk_tv6_subject_department FOREIGN KEY (MaKhoa)
+    REFERENCES KHOA (MaKhoa) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE QUAN_LY_MON (
+  MaCanBo VARCHAR(32) NOT NULL,
+  MaMon VARCHAR(32) NOT NULL,
+  PRIMARY KEY (MaCanBo, MaMon),
+  KEY ix_tv6_qly_mon_subject (MaMon),
+  -- RESTRICT prevents deleting a QTV who still manages any subject.
+  CONSTRAINT fk_tv6_qlymon_admin FOREIGN KEY (MaCanBo)
+    REFERENCES QUAN_TRI_VIEN (MaCanBo) ON DELETE RESTRICT,
+  -- MySQL cascaded FK actions do not invoke child triggers. Deleting a subject
+  -- can therefore safely remove its manager links without tripping last-admin.
+  CONSTRAINT fk_tv6_qlymon_subject FOREIGN KEY (MaMon)
+    REFERENCES MON_HOC (MaMon) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE QUAN_LY_QTV (
+  MaCapTren VARCHAR(32) NOT NULL,
+  MaCapDuoi VARCHAR(32) NOT NULL,
+  PRIMARY KEY (MaCapTren, MaCapDuoi),
+  KEY ix_tv6_qtv_child (MaCapDuoi),
+  CONSTRAINT fk_tv6_qtv_parent FOREIGN KEY (MaCapTren)
+    REFERENCES QUAN_TRI_VIEN (MaCanBo) ON DELETE RESTRICT,
+  CONSTRAINT fk_tv6_qtv_child FOREIGN KEY (MaCapDuoi)
+    REFERENCES QUAN_TRI_VIEN (MaCanBo) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- Separate transactional mirrors permit locking current reads inside triggers.
+-- MySQL rejects SELECT ... FOR UPDATE on the table that fired its trigger (1442).
+CREATE TABLE TV6_QTV_EDGE_MIRROR (
+  MaCapTren VARCHAR(32) NOT NULL,
+  MaCapDuoi VARCHAR(32) NOT NULL,
+  PRIMARY KEY (MaCapTren, MaCapDuoi)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE TV6_SUBJECT_ADMIN_MIRROR (
+  MaCanBo VARCHAR(32) NOT NULL,
+  MaMon VARCHAR(32) NOT NULL,
+  PRIMARY KEY (MaCanBo, MaMon),
+  KEY ix_tv6_subject_admin_mirror_subject (MaMon)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE QUAN_LY_GV (
+  MaCanBo VARCHAR(32) NOT NULL,
+  MaGiangVien VARCHAR(32) NOT NULL,
+  PRIMARY KEY (MaCanBo, MaGiangVien),
+  CONSTRAINT fk_tv6_qlygv_admin FOREIGN KEY (MaCanBo)
+    REFERENCES QUAN_TRI_VIEN (MaCanBo) ON DELETE CASCADE,
+  CONSTRAINT fk_tv6_qlygv_teacher FOREIGN KEY (MaGiangVien)
+    REFERENCES GIANG_VIEN (MaGiangVien) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE QUAN_LY_SV (
+  MaCanBo VARCHAR(32) NOT NULL,
+  MSSV VARCHAR(32) NOT NULL,
+  PRIMARY KEY (MaCanBo, MSSV),
+  CONSTRAINT fk_tv6_qlysv_admin FOREIGN KEY (MaCanBo)
+    REFERENCES QUAN_TRI_VIEN (MaCanBo) ON DELETE CASCADE,
+  CONSTRAINT fk_tv6_qlysv_student FOREIGN KEY (MSSV)
+    REFERENCES SINH_VIEN (MSSV) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE LOP_HOC (
+  MaMon VARCHAR(32) NOT NULL,
+  HocKy VARCHAR(24) NOT NULL,
+  TenLop VARCHAR(32) NOT NULL,
+  MaGiangVien VARCHAR(32) NOT NULL,
+  TrangThai ENUM('Đang học', 'Đã kết thúc') NOT NULL DEFAULT 'Đang học',
+  SiSo INT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY (MaMon, HocKy, TenLop),
+  CONSTRAINT fk_tv6_class_subject FOREIGN KEY (MaMon)
+    REFERENCES MON_HOC (MaMon) ON DELETE RESTRICT,
+  CONSTRAINT fk_tv6_class_teacher FOREIGN KEY (MaGiangVien)
+    REFERENCES GIANG_VIEN (MaGiangVien) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE THAM_GIA (
+  MaMon VARCHAR(32) NOT NULL,
+  HocKy VARCHAR(24) NOT NULL,
+  TenLop VARCHAR(32) NOT NULL,
+  MSSV VARCHAR(32) NOT NULL,
+  DiemTrungBinh DECIMAL(5,2) NULL,
+  PRIMARY KEY (MaMon, HocKy, TenLop, MSSV),
+  CONSTRAINT fk_tv6_enroll_class FOREIGN KEY (MaMon, HocKy, TenLop)
+    REFERENCES LOP_HOC (MaMon, HocKy, TenLop) ON DELETE CASCADE,
+  CONSTRAINT fk_tv6_enroll_student FOREIGN KEY (MSSV)
+    REFERENCES SINH_VIEN (MSSV) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

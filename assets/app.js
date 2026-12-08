@@ -2,6 +2,12 @@
 (function () {
   'use strict';
 
+  // TV6 API mode is explicit: a missing API/server must never activate mock writes.
+  let liveSession = null;
+  let liveSchemaKind = 'demo';
+  let mountVersion = 0;
+  const liveData = { departments: [], classes: [] };
+
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const esc = (s) =>
@@ -211,6 +217,7 @@
 
   /* ---------- 2. Store & Phiên đăng nhập ---------- */
   function loadDB() {
+<<<<<<< HEAD
     const raw = lsGet(STORE_KEY);
     if (raw) {
       try {
@@ -233,12 +240,31 @@
     const actor = s ? s.code : '00001';
     DB.activity.unshift([nowStr(), actor, action, target]);
     if (DB.activity.length > 50) DB.activity.length = 50;
+=======
+    return { users: [], subjects: [], classes: [], enrollments: [], quanLyQtv: [], quanLyGv: [], quanLySv: [],
+      announcements: [], materials: [], items: [], quizAttempts: [], fileSubmissions: [], forums: [], posts: [] };
+
+  }
+
+  let DB = loadDB();
+  function saveDB() {
+    throw new Error('Không được ghi dữ liệu mock trong chế độ MySQL.');
+    /*
+    syncDerivedAllOn(DB);
+    lsSet(STORE_KEY, JSON.stringify(DB));
+    */
+  }
+  function resetDB() {
+    DB = createSeed();
+    saveDB();
+>>>>>>> 458b88a (feat(tv6): add MySQL backend and CO2014 integration)
   }
 
   const fullName = (u) => (u ? `${u.ho || ''} ${u.ten || ''}`.trim() : '');
   const roleKeyOf = (u) => (u.role === 'Quản trị viên' ? 'admin' : u.role === 'Giảng viên' ? 'lecturer' : 'student');
 
   function getSession() {
+<<<<<<< HEAD
     const raw = lsGet(SESSION_KEY);
     if (!raw) return null;
     try {
@@ -252,6 +278,16 @@
     } catch (_) {
       return null;
     }
+=======
+    return liveSession;
+  }
+  function setSession(s) {
+    lsSet(SESSION_KEY, JSON.stringify({ role: s.role, account: s.account, code: s.code }));
+  }
+  function clearSession() { lsDel(SESSION_KEY); }
+  function authenticate(identifier, password) {
+    return LMS_DAL.AuthDAL.login(identifier, password);
+>>>>>>> 458b88a (feat(tv6): add MySQL backend and CO2014 integration)
   }
 
   function setSession(s) { lsSet(SESSION_KEY, JSON.stringify({ role: s.role, account: s.account, code: s.code })); }
@@ -437,6 +473,1020 @@
     return copy.sort((a, b) => b.term.localeCompare(a.term) || a.code.localeCompare(b.code));
   }
 
+<<<<<<< HEAD
+=======
+  function getPostDescendants(rootCode) {
+    const out = [];
+    const visit = (parentCode) => {
+      DB.posts
+        .filter((p) => p.parent === parentCode)
+        .forEach((child) => {
+          visit(child.code);
+          out.push(child.code);
+        });
+    };
+    visit(rootCode);
+    out.push(rootCode);
+    return out;
+  }
+
+  function collectPostThreadReplies(postsInClass, rootCode, depth = 1) {
+    const out = [];
+    postsInClass
+      .filter((p) => p.parent === rootCode)
+      .sort((a, b) => String(a.time).localeCompare(String(b.time)))
+      .forEach((r) => {
+        const parentObj = postsInClass.find((x) => x.code === r.parent);
+        out.push({ post: r, depth, parentObj });
+        out.push(...collectPostThreadReplies(postsInClass, r.code, depth + 1));
+      });
+    return out;
+  }
+
+  /* ---------- 3B. Tầng DAL chuẩn 11 Module (khớp Data_Access_Layer_Updated.docx) ---------- */
+  const LMS_DAL = {
+    AuthDAL: {
+      findAccountForLogin(identifier) {
+        const id = String(identifier || '').trim().toLowerCase();
+        if (!id) return null;
+        // 1. Theo TenTaiKhoan hoặc Email
+        let u = DB.users.find((x) => x.account.toLowerCase() === id || x.email.toLowerCase() === id);
+        if (u) return u;
+        // 2. Theo mã phân lớp: MaCanBo (5 số) -> MaGiangVien (6 số) -> MSSV (6 số)
+        u = DB.users.find((x) => x.role === 'Quản trị viên' && x.code.toLowerCase() === id);
+        if (u) return u;
+        u = DB.users.find((x) => x.role === 'Giảng viên' && x.code.toLowerCase() === id);
+        if (u) return u;
+        return DB.users.find((x) => x.role === 'Sinh viên' && x.code.toLowerCase() === id) || null;
+      },
+      login(identifier, password) {
+        const id = String(identifier || '').trim();
+        const pass = String(password || '');
+        if (!id) return { ok: false, error: 'Vui lòng nhập tên tài khoản, email hoặc mã số.' };
+        if (!pass) return { ok: false, error: 'Vui lòng nhập mật khẩu.' };
+        const u = this.findAccountForLogin(id);
+        if (!u) return { ok: false, error: `Không tìm thấy tài khoản "${id}".` };
+        if (u.status !== 'Active') {
+          return {
+            ok: false,
+            error: `Tài khoản "${u.account}" (${u.name}) hiện đang bị khóa (Inactive). Vui lòng liên hệ quản trị viên để mở khóa.`,
+          };
+        }
+        if (u.password !== pass) return { ok: false, error: 'Mật khẩu không chính xác.' };
+        const role = roleToKey(u.role);
+        const sess = { role, account: u.account, code: u.code, name: u.name, user: u };
+        setSession(sess);
+        return { ok: true, session: sess };
+      },
+      getActiveSessionUser() {
+        const raw = lsGet(SESSION_KEY);
+        if (!raw) return null;
+        try {
+          const s = JSON.parse(raw);
+          if (!s || !s.role || !s.account) return null;
+          const u = DB.users.find((x) => x.account === s.account);
+          if (!u || u.status !== 'Active') return null;
+          if (roleToKey(u.role) !== s.role) return null;
+          return { role: s.role, account: u.account, code: u.code, name: u.name, user: u };
+        } catch (_) {
+          return null;
+        }
+      },
+      checkClassAccess({ role, userCode, classCode }) {
+        const c = classOf(classCode);
+        if (!c) return false;
+        if (role === 'student') return c.studentCodes.includes(userCode);
+        if (role === 'lecturer') return c.teacherCode === userCode;
+        return role === 'admin';
+      },
+    },
+
+    UserDAL: {
+      listUsers({ keyword = '', role = '', status = '' } = {}) {
+        const kw = keyword.trim().toLowerCase();
+        return DB.users.filter((u) => {
+          if (role && u.role !== role) return false;
+          if (status && u.status !== status) return false;
+          if (kw && !`${u.account} ${u.name} ${u.email} ${u.code}`.toLowerCase().includes(kw)) return false;
+          return true;
+        });
+      },
+      listByRole(role) {
+        return DB.users.filter((u) => u.role === role);
+      },
+      getByAccount(tenTaiKhoan) {
+        return DB.users.find((x) => x.account === tenTaiKhoan) || null;
+      },
+      wouldCreateQtvCycle(managerCode, managedCode) {
+        if (!managerCode || !managedCode) return false;
+        if (managerCode === managedCode) return true;
+        // Kiểm tra xem từ managedCode có đường đi tới managerCode trong QUAN_LY_QTV hay không
+        const visited = new Set([managedCode]);
+        const queue = [managedCode];
+        while (queue.length) {
+          const curNode = queue.shift();
+          for (const [m, sub] of DB.quanLyQtv) {
+            if (m === curNode) {
+              if (sub === managerCode) return true;
+              if (!visited.has(sub)) {
+                visited.add(sub);
+                queue.push(sub);
+              }
+            }
+          }
+        }
+        return false;
+      },
+      createUser({ account, email, ho, ten, password, status, role, code: uCode, phones = [], managerAdminCode = '' }) {
+        if (!account || !email || !ho || !ten || !password || !uCode) {
+          return { ok: false, error: 'Vui lòng điền đầy đủ thông tin bắt buộc.' };
+        }
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+          return { ok: false, error: 'Email không đúng định dạng (ví dụ: ten@domain.com).' };
+        }
+        if (DB.users.some((u) => u.account.toLowerCase() === account.toLowerCase())) {
+          return { ok: false, error: `Tên tài khoản "${account}" đã tồn tại.` };
+        }
+        if (DB.users.some((u) => u.email.toLowerCase() === email.toLowerCase())) {
+          return { ok: false, error: `Email "${email}" đã tồn tại.` };
+        }
+        if (DB.users.some((u) => u.role === role && u.code === uCode)) {
+          return { ok: false, error: `Mã số "${uCode}" đã tồn tại ở vai trò ${role}.` };
+        }
+        const normPhones = phones.map(normalizePhone).filter(Boolean);
+        for (const p of normPhones) {
+          if (!isValidPhone(p)) {
+            return { ok: false, error: `Số điện thoại "${p}" không hợp lệ (định dạng +84xxxxxxxxx).` };
+          }
+        }
+        const uniquePhones = Array.from(new Set(normPhones));
+        const newUser = {
+          account,
+          email,
+          ho: ho.trim(),
+          ten: ten.trim(),
+          name: `${ho.trim()} ${ten.trim()}`.trim(),
+          role,
+          code: uCode,
+          phones: uniquePhones,
+          status,
+          password,
+        };
+        DB.users.push(newUser);
+        if (managerAdminCode) {
+          if (role === 'Quản trị viên') DB.quanLyQtv.push([managerAdminCode, uCode]);
+          else if (role === 'Giảng viên') DB.quanLyGv.push([managerAdminCode, uCode]);
+          else DB.quanLySv.push([managerAdminCode, uCode]);
+        }
+        saveDB();
+        return { ok: true, user: newUser };
+      },
+      updateUser(account, { ho, ten, status, password, phones, managerAdminCode }, currentActorAccount = '') {
+        const u = DB.users.find((x) => x.account === account);
+        if (!u) return { ok: false, error: 'Không tìm thấy người dùng.' };
+        if (currentActorAccount && account === currentActorAccount && status === 'Inactive') {
+          return { ok: false, error: 'Không thể tự khóa tài khoản Quản trị viên đang đăng nhập.' };
+        }
+        const normPhones = (phones || []).map(normalizePhone).filter(Boolean);
+        for (const p of normPhones) {
+          if (!isValidPhone(p)) {
+            return { ok: false, error: `Số điện thoại "${p}" không hợp lệ (định dạng +84xxxxxxxxx).` };
+          }
+        }
+        if (u.role === 'Quản trị viên' && managerAdminCode !== undefined) {
+          if (managerAdminCode) {
+            if (managerAdminCode === u.code) {
+              return { ok: false, error: 'Quản trị viên không thể tự quản lý chính mình.' };
+            }
+            if (this.wouldCreateQtvCycle(managerAdminCode, u.code)) {
+              return { ok: false, error: `Không thể chọn ${managerAdminCode} làm cấp trên vì sẽ tạo vòng lặp phân cấp quản trị.` };
+            }
+          }
+          DB.quanLyQtv = DB.quanLyQtv.filter(([, sub]) => sub !== u.code);
+          if (managerAdminCode) DB.quanLyQtv.push([managerAdminCode, u.code]);
+        }
+        u.ho = ho.trim();
+        u.ten = ten.trim();
+        u.name = `${u.ho} ${u.ten}`.trim();
+        u.status = status;
+        u.phones = Array.from(new Set(normPhones));
+        if (password) u.password = password;
+        saveDB();
+        return { ok: true, user: u };
+      },
+      toggleStatus(account, currentActorAccount = '') {
+        const u = DB.users.find((x) => x.account === account);
+        if (!u) return { ok: false, error: 'Không tìm thấy người dùng.' };
+        if (currentActorAccount && account === currentActorAccount && u.status === 'Active') {
+          return { ok: false, error: 'Không thể tự khóa tài khoản đang đăng nhập.' };
+        }
+        u.status = u.status === 'Active' ? 'Inactive' : 'Active';
+        saveDB();
+        return { ok: true, status: u.status };
+      },
+      updateStudentProfile(account, { ho, ten, password, phones }) {
+        const u = DB.users.find((x) => x.account === account && x.role === 'Sinh viên');
+        if (!u) return { ok: false, error: 'Không tìm thấy sinh viên.' };
+        const normPhones = (phones || []).map(normalizePhone).filter(Boolean);
+        for (const p of normPhones) {
+          if (!isValidPhone(p)) {
+            return { ok: false, error: `Số điện thoại "${p}" không hợp lệ (định dạng +84xxxxxxxxx).` };
+          }
+        }
+        u.ho = ho.trim();
+        u.ten = ten.trim();
+        u.name = `${u.ho} ${u.ten}`.trim();
+        u.phones = Array.from(new Set(normPhones));
+        if (password) u.password = password;
+        saveDB();
+        return { ok: true, user: u };
+      },
+      deleteUser(account, currentActorAccount = '') {
+        const u = DB.users.find((x) => x.account === account);
+        if (!u) return { ok: false, error: 'Không tìm thấy người dùng.' };
+        if (currentActorAccount && account === currentActorAccount) {
+          return { ok: false, error: 'Không thể tự xóa tài khoản đang đăng nhập.' };
+        }
+        if (u.role === 'Giảng viên') {
+          if (DB.classes.some((c) => c.teacherCode === u.code)) {
+            return { ok: false, error: `Không thể xóa giảng viên ${u.name} vì đang phụ trách lớp học.` };
+          }
+          if (
+            DB.announcements.some((a) => a.teacherCode === u.code) ||
+            DB.materials.some((m) => m.teacherCode === u.code) ||
+            DB.items.some((i) => i.teacherCode === u.code) ||
+            DB.forums.some((f) => f.teacherCode === u.code) ||
+            DB.posts.some((p) => p.teacherCode === u.code)
+          ) {
+            return { ok: false, error: `Không thể xóa giảng viên ${u.name} vì còn dữ liệu bài tập, học liệu, thông báo hoặc diễn đàn đã tạo.` };
+          }
+          DB.quanLyGv = DB.quanLyGv.filter(([, g]) => g !== u.code);
+        } else if (u.role === 'Sinh viên') {
+          DB.fileSubmissions = DB.fileSubmissions.filter((s) => s.mssv !== u.code);
+          DB.quizAttempts = DB.quizAttempts.filter((a) => a.mssv !== u.code);
+          const svPostCodes = DB.posts.filter((p) => p.mssv === u.code).map((p) => p.code);
+          const toDeletePosts = new Set();
+          svPostCodes.forEach((pc) => getPostDescendants(pc).forEach((d) => toDeletePosts.add(d)));
+          DB.posts = DB.posts.filter((p) => !toDeletePosts.has(p.code));
+          DB.enrollments = DB.enrollments.filter((e) => e.mssv !== u.code);
+          DB.quanLySv = DB.quanLySv.filter(([, s]) => s !== u.code);
+        } else if (u.role === 'Quản trị viên') {
+          const allAdmins = DB.users.filter((x) => x.role === 'Quản trị viên');
+          if (allAdmins.length <= 1) {
+            return { ok: false, error: 'Không thể xóa Quản trị viên cuối cùng của hệ thống.' };
+          }
+          const soleSub = DB.subjects.find((s) => s.admins.includes(u.code) && s.admins.length <= 1);
+          if (soleSub) {
+            return { ok: false, error: `Không thể xóa QTV ${u.code} vì đang là người phụ trách duy nhất của môn ${soleSub.code}.` };
+          }
+          DB.subjects.forEach((s) => { s.admins = s.admins.filter((a) => a !== u.code); });
+          DB.quanLyQtv = DB.quanLyQtv.filter(([a, b]) => a !== u.code && b !== u.code);
+          DB.quanLyGv = DB.quanLyGv.filter(([a]) => a !== u.code);
+          DB.quanLySv = DB.quanLySv.filter(([a]) => a !== u.code);
+        }
+        DB.users = DB.users.filter((x) => x.account !== account);
+        saveDB();
+        return { ok: true };
+      },
+    },
+
+    SubjectDAL: {
+      listSubjects() {
+        return DB.subjects.map((s) => ({
+          ...s,
+          classCount: DB.classes.filter((c) => c.subject === s.code).length,
+        }));
+      },
+      getByCode(maMon) {
+        return DB.subjects.find((s) => s.code === maMon) || null;
+      },
+      createSubject({ code: maMon, name: tenMon }, adminCodes) {
+        if (!maMon || !tenMon) return { ok: false, error: 'Mã môn học và tên môn học không được để trống.' };
+        if (!adminCodes || !adminCodes.length) {
+          return { ok: false, error: 'Mỗi môn học bắt buộc phải có ít nhất một quản trị viên quản lý.' };
+        }
+        if (DB.subjects.some((s) => s.code === maMon)) {
+          return { ok: false, error: `Mã môn ${maMon} đã tồn tại.` };
+        }
+        const sub = { code: maMon, name: tenMon, admins: Array.from(new Set(adminCodes)) };
+        DB.subjects.push(sub);
+        saveDB();
+        return { ok: true, subject: sub };
+      },
+      updateSubject(maMon, { name: tenMon }, adminCodes) {
+        const sub = DB.subjects.find((s) => s.code === maMon);
+        if (!sub) return { ok: false, error: 'Không tìm thấy môn học.' };
+        if (!adminCodes || !adminCodes.length) {
+          return { ok: false, error: 'Môn học phải có ít nhất 1 quản trị viên quản lý.' };
+        }
+        sub.name = tenMon.trim();
+        sub.admins = Array.from(new Set(adminCodes));
+        saveDB();
+        return { ok: true, subject: sub };
+      },
+      deleteSubject(maMon) {
+        if (DB.classes.some((c) => c.subject === maMon)) {
+          return { ok: false, error: `Không thể xóa môn ${maMon} vì đang có lớp học trực thuộc.` };
+        }
+        DB.subjects = DB.subjects.filter((s) => s.code !== maMon);
+        saveDB();
+        return { ok: true };
+      },
+    },
+
+    CourseClassDAL: {
+      // Gắn với SP 2.3 (sp_ThongKeLopHocTheoSiSo): lọc WHERE + HAVING COUNT(THAM_GIA.MSSV_2) >= minSiSo
+      listAllClasses({ keyword = '', hocKy = '', trangThai = '', minSiSo = 0 } = {}) {
+        const kw = keyword.trim().toLowerCase();
+        const minN = Math.max(0, Number(minSiSo) || 0);
+        return DB.classes
+          .map((c) => ({
+            ...c,
+            siSo: c.studentCodes.length,
+            tenMon: subjectOf(c.subject).name,
+            tenGiangVien: teacherOf(c.teacherCode).name,
+          }))
+          .filter((c) => {
+            if (hocKy && c.term !== hocKy) return false;
+            if (trangThai && c.status !== trangThai) return false;
+            if (c.siSo < minN) return false;
+            if (kw && !`${c.code} ${c.name} ${c.subject} ${c.tenMon} ${c.tenGiangVien} ${c.teacherCode}`.toLowerCase().includes(kw)) return false;
+            return true;
+          })
+          .sort((a, b) => b.term.localeCompare(a.term) || b.siSo - a.siSo || a.code.localeCompare(b.code));
+      },
+      listDistinctTerms(classes = DB.classes) {
+        return Array.from(new Set(classes.map((c) => c.term))).sort().reverse();
+      },
+      listClassesByStudent(mssv, { keyword = '', hocKy = '', sortBy = 'term' } = {}) {
+        const kw = keyword.trim().toLowerCase();
+        const list = DB.classes.filter((c) => {
+          if (!c.studentCodes.includes(mssv)) return false;
+          if (hocKy && c.term !== hocKy) return false;
+          const s = subjectOf(c.subject);
+          const t = teacherOf(c.teacherCode);
+          if (kw && !`${c.code} ${s.code} ${s.name} ${t.name}`.toLowerCase().includes(kw)) return false;
+          return true;
+        });
+        return sortClasses(list, sortBy);
+      },
+      listClassesByLecturer(maGiangVien, { keyword = '', hocKy = '', sortBy = 'term' } = {}) {
+        const kw = keyword.trim().toLowerCase();
+        const list = DB.classes.filter((c) => {
+          if (c.teacherCode !== maGiangVien) return false;
+          if (hocKy && c.term !== hocKy) return false;
+          const s = subjectOf(c.subject);
+          if (kw && !`${c.code} ${s.code} ${s.name}`.toLowerCase().includes(kw)) return false;
+          return true;
+        });
+        return sortClasses(list, sortBy);
+      },
+      getClassDetail(classCode) {
+        return classOf(classCode) || null;
+      },
+      existsClass(subject, term, name) {
+        return DB.classes.some((c) => c.subject === subject && c.term === term && c.name === name);
+      },
+      createClass({ subject, term, name, teacherCode, status = 'Đang học' }, studentCodes = []) {
+        if (!subject || !term || !name || !teacherCode) {
+          return { ok: false, error: 'Thiếu thông tin tạo lớp học.' };
+        }
+        if (status !== 'Đang học' && status !== 'Đã kết thúc') {
+          return { ok: false, error: 'Trạng thái lớp học phải là "Đang học" hoặc "Đã kết thúc".' };
+        }
+        if (this.existsClass(subject, term, name)) {
+          return { ok: false, error: `Lớp (${subject}, ${term}, ${name}) đã tồn tại!` };
+        }
+        const clsCode = makeClassCode(subject, term, name);
+        const uniqueStudents = Array.from(new Set(studentCodes));
+        const cls = {
+          code: clsCode,
+          subject,
+          term,
+          name,
+          teacherCode,
+          status,
+          siSo: uniqueStudents.length,
+          studentCodes: uniqueStudents,
+        };
+        DB.classes.push(cls);
+        uniqueStudents.forEach((mssv) => {
+          DB.enrollments.push({ mssv, classCode: clsCode, subject, term, name, diemTrungBinh: null });
+        });
+        DB.forums.push({
+          code: `${clsCode}_FR01`,
+          classCode: clsCode,
+          name: 'Diễn đàn Thảo luận Chung',
+          teacherCode,
+        });
+        saveDB();
+        return { ok: true, cls };
+      },
+      updateClass(classCode, { status, teacherCode }, studentCodes = []) {
+        const cls = classOf(classCode);
+        if (!cls) return { ok: false, error: 'Không tìm thấy lớp học.' };
+        cls.status = status === 'Đã kết thúc' ? 'Đã kết thúc' : 'Đang học';
+        cls.teacherCode = teacherCode;
+        const uniqueStudents = Array.from(new Set(studentCodes));
+        // Xóa enrollment và bài làm/bài nộp của SV bị rút khỏi lớp
+        DB.enrollments = DB.enrollments.filter((e) => e.classCode !== classCode || uniqueStudents.includes(e.mssv));
+        DB.fileSubmissions = DB.fileSubmissions.filter((s) => s.classCode !== classCode || uniqueStudents.includes(s.mssv));
+        DB.quizAttempts = DB.quizAttempts.filter((a) => a.classCode !== classCode || uniqueStudents.includes(a.mssv));
+        uniqueStudents.forEach((mssv) => {
+          if (!DB.enrollments.some((e) => e.classCode === classCode && e.mssv === mssv)) {
+            DB.enrollments.push({ mssv, classCode, subject: cls.subject, term: cls.term, name: cls.name, diemTrungBinh: null });
+          }
+        });
+        cls.studentCodes = uniqueStudents;
+        saveDB();
+        return { ok: true, cls };
+      },
+      deleteClass(classCode) {
+        const itemCodes = DB.items.filter((i) => i.classCode === classCode).map((i) => i.code);
+        DB.fileSubmissions = DB.fileSubmissions.filter((s) => s.classCode !== classCode && !itemCodes.includes(s.itemCode));
+        DB.quizAttempts = DB.quizAttempts.filter((a) => a.classCode !== classCode && !itemCodes.includes(a.itemCode));
+        DB.items = DB.items.filter((i) => i.classCode !== classCode);
+        DB.posts = DB.posts.filter((p) => p.classCode !== classCode);
+        DB.forums = DB.forums.filter((f) => f.classCode !== classCode);
+        DB.announcements = DB.announcements.filter((a) => a.classCode !== classCode);
+        DB.materials = DB.materials.filter((m) => m.classCode !== classCode);
+        DB.enrollments = DB.enrollments.filter((e) => e.classCode !== classCode);
+        DB.classes = DB.classes.filter((c) => c.code !== classCode);
+        saveDB();
+        return { ok: true };
+      },
+      listClassMembers(classCode) {
+        const cls = classOf(classCode);
+        if (!cls) return [];
+        return classStudents(cls).map((st) => ({
+          ...st,
+          diemTrungBinh: studentClassAvg(classCode, st.code),
+        }));
+      },
+    },
+
+    MaterialDAL: {
+      listByClass(classCode) {
+        return classMaterials(classCode);
+      },
+      getByCode(classCode, maHocLieu) {
+        return DB.materials.find((m) => m.classCode === classCode && m.code === maHocLieu) || null;
+      },
+      create(classCode, { name, teacherCode }, contents) {
+        const cls = classOf(classCode);
+        if (!cls || cls.status !== 'Đang học') return { ok: false, error: 'Lớp học đã kết thúc, không thể thay đổi nội dung.' };
+        const cleanContents = Array.from(new Set((contents || []).map((x) => x.trim()).filter(Boolean)));
+        if (!cleanContents.length) return { ok: false, error: 'Vui lòng nhập ít nhất một nội dung học liệu.' };
+        const newCode = nextSeq(`${classCode}_HL`, classMaterials(classCode).map((m) => m.code), 2);
+        const obj = { code: newCode, classCode, name: name.trim(), teacherCode, contents: cleanContents };
+        DB.materials.push(obj);
+        saveDB();
+        return { ok: true, material: obj };
+      },
+      update(classCode, maHocLieu, { name }, contents) {
+        const cls = classOf(classCode);
+        if (!cls || cls.status !== 'Đang học') return { ok: false, error: 'Lớp học đã kết thúc, không thể thay đổi nội dung.' };
+        const obj = this.getByCode(classCode, maHocLieu);
+        if (!obj) return { ok: false, error: 'Không tìm thấy học liệu.' };
+        const cleanContents = Array.from(new Set((contents || []).map((x) => x.trim()).filter(Boolean)));
+        if (!cleanContents.length) return { ok: false, error: 'Vui lòng nhập ít nhất một nội dung học liệu.' };
+        obj.name = name.trim();
+        obj.contents = cleanContents;
+        saveDB();
+        return { ok: true, material: obj };
+      },
+      delete(classCode, maHocLieu) {
+        const cls = classOf(classCode);
+        if (!cls || cls.status !== 'Đang học') return { ok: false, error: 'Lớp học đã kết thúc, không thể thay đổi nội dung.' };
+        DB.materials = DB.materials.filter((m) => !(m.classCode === classCode && m.code === maHocLieu));
+        saveDB();
+        return { ok: true };
+      },
+    },
+
+    AnnouncementDAL: {
+      listByClass(classCode) {
+        return classAnnouncements(classCode);
+      },
+      getByCode(classCode, maThongBao) {
+        return DB.announcements.find((a) => a.classCode === classCode && a.code === maThongBao) || null;
+      },
+      create(classCode, { title, teacherCode }, contents) {
+        const cls = classOf(classCode);
+        if (!cls || cls.status !== 'Đang học') return { ok: false, error: 'Lớp học đã kết thúc, không thể thay đổi nội dung.' };
+        const cleanContents = Array.from(new Set((contents || []).map((x) => x.trim()).filter(Boolean)));
+        if (!cleanContents.length) return { ok: false, error: 'Vui lòng nhập ít nhất một nội dung thông báo.' };
+        const newCode = nextSeq(`${classCode}_TB`, classAnnouncements(classCode).map((a) => a.code), 2);
+        const obj = { code: newCode, classCode, title: title.trim(), teacherCode, contents: cleanContents };
+        DB.announcements.push(obj);
+        saveDB();
+        return { ok: true, announcement: obj };
+      },
+      update(classCode, maThongBao, { title }, contents) {
+        const cls = classOf(classCode);
+        if (!cls || cls.status !== 'Đang học') return { ok: false, error: 'Lớp học đã kết thúc, không thể thay đổi nội dung.' };
+        const obj = this.getByCode(classCode, maThongBao);
+        if (!obj) return { ok: false, error: 'Không tìm thấy thông báo.' };
+        const cleanContents = Array.from(new Set((contents || []).map((x) => x.trim()).filter(Boolean)));
+        if (!cleanContents.length) return { ok: false, error: 'Vui lòng nhập ít nhất một nội dung thông báo.' };
+        obj.title = title.trim();
+        obj.contents = cleanContents;
+        saveDB();
+        return { ok: true, announcement: obj };
+      },
+      delete(classCode, maThongBao) {
+        const cls = classOf(classCode);
+        if (!cls || cls.status !== 'Đang học') return { ok: false, error: 'Lớp học đã kết thúc, không thể thay đổi nội dung.' };
+        DB.announcements = DB.announcements.filter((a) => !(a.classCode === classCode && a.code === maThongBao));
+        saveDB();
+        return { ok: true };
+      },
+    },
+
+    AssignmentDAL: {
+      // Gắn với SP 2.3 (sp_TimKiemBaiTapTheoLop) + Mục 3.2
+      listByClass(classCode, { kind = 'ALL', keyword = '', sortBy = 'deadline_asc' } = {}) {
+        const kw = keyword.trim().toLowerCase();
+        const filtered = DB.items.filter((i) => {
+          if (i.classCode !== classCode) return false;
+          if (kind && kind !== 'ALL' && i.kind !== kind) return false;
+          if (kw && !`${i.code} ${i.name} ${i.desc || ''}`.toLowerCase().includes(kw)) return false;
+          return true;
+        });
+        return filtered.sort((a, b) => {
+          if (sortBy === 'deadline_desc') return String(b.deadline).localeCompare(String(a.deadline));
+          if (sortBy === 'posted_desc') return String(b.posted).localeCompare(String(a.posted));
+          if (sortBy === 'weight_desc') return Number(b.weight) - Number(a.weight) || String(a.deadline).localeCompare(String(b.deadline));
+          if (sortBy === 'name_asc') return String(a.name).localeCompare(String(b.name), 'vi');
+          return String(a.deadline).localeCompare(String(b.deadline));
+        });
+      },
+      getDetail(classCode, maBaiTap) {
+        return DB.items.find((i) => i.classCode === classCode && i.code === maBaiTap) || null;
+      },
+      // Gắn với Mục 2.1 (sp_ThemBaiTap) & Trigger trg_bai_tap_tong_trong_so
+      create(classCode, baseData, kind, quizConfig = {}, attachments = []) {
+        const cls = classOf(classCode);
+        if (!cls) return { ok: false, error: 'Lớp học phần không tồn tại.' };
+        if (cls.status !== 'Đang học') {
+          return { ok: false, error: `Lớp ${cls.subject} (${cls.name}) đã kết thúc, không thể thêm bài tập mới.` };
+        }
+        if (!baseData.name || !baseData.name.trim()) {
+          return { ok: false, error: 'Tên bài tập không được để trống.' };
+        }
+        if (!baseData.posted || !baseData.deadline || baseData.deadline <= baseData.posted) {
+          return { ok: false, error: 'Hạn nộp phải diễn ra sau thời gian đăng.' };
+        }
+        const weight = Number(baseData.weight);
+        if (Number.isNaN(weight) || weight <= 0 || weight > 100) {
+          return { ok: false, error: 'Trọng số bài tập phải lớn hơn 0% và tối đa 100%.' };
+        }
+        const currentTotal = classTotalWeight(classCode);
+        if (currentTotal + weight > 100 + 1e-6) {
+          return {
+            ok: false,
+            error: `Tổng trọng số của lớp sẽ thành ${(currentTotal + weight).toFixed(2)}% (vượt quá 100%). Còn lại tối đa ${(100 - currentTotal).toFixed(2)}%.`,
+          };
+        }
+        let quizFields = {};
+        if (kind === 'Quiz') {
+          const duration = Number(quizConfig.duration || 0);
+          const maxAttempts = Number(quizConfig.maxAttempts || 1);
+          const scoring = quizConfig.scoring;
+          if (!Number.isInteger(duration) || duration < 0) {
+            return { ok: false, error: 'Thời lượng Quiz phải là số nguyên >= 0 (0 là không giới hạn).' };
+          }
+          if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
+            return { ok: false, error: 'Số lần làm tối đa của Quiz phải >= 1.' };
+          }
+          if (scoring !== 'Lần cao nhất' && scoring !== 'Trung bình') {
+            return { ok: false, error: 'Cách tính điểm Quiz không hợp lệ.' };
+          }
+          quizFields = { duration, maxAttempts, scoring };
+        }
+        const newCode = nextSeq(`${classCode}_BT`, classItems(classCode).map((x) => x.code), 2);
+        const cleanAtt = Array.from(new Set((attachments || []).map((x) => x.trim()).filter(Boolean)));
+        const created = {
+          code: newCode,
+          classCode,
+          kind,
+          name: baseData.name.trim(),
+          desc: (baseData.desc || '').trim(),
+          posted: baseData.posted,
+          deadline: baseData.deadline,
+          weight,
+          teacherCode: baseData.teacherCode || cls.teacherCode,
+          attachments: cleanAtt,
+          ...quizFields,
+        };
+        DB.items.push(created);
+        saveDB();
+        return { ok: true, item: created };
+      },
+      // Gắn với Mục 2.1 (sp_CapNhatBaiTap) + Trigger 2.2.2 DiemTrungBinh
+      update(classCode, maBaiTap, baseData, quizConfig = {}, attachments = []) {
+        const cls = classOf(classCode);
+        const it = this.getDetail(classCode, maBaiTap);
+        if (!cls || !it) return { ok: false, error: 'Không tìm thấy bài tập cần cập nhật.' };
+        if (cls.status !== 'Đang học') {
+          return { ok: false, error: `Lớp ${cls.subject} (${cls.name}) đã kết thúc, không được chỉnh sửa bài tập.` };
+        }
+        if (!baseData.name || !baseData.name.trim()) {
+          return { ok: false, error: 'Tên bài tập không được để trống.' };
+        }
+        if (!baseData.posted || !baseData.deadline || baseData.deadline <= baseData.posted) {
+          return { ok: false, error: 'Hạn nộp phải diễn ra sau thời gian đăng.' };
+        }
+        const weight = Number(baseData.weight);
+        if (Number.isNaN(weight) || weight <= 0 || weight > 100) {
+          return { ok: false, error: 'Trọng số phải lớn hơn 0% và tối đa 100%.' };
+        }
+        const otherTotal = classTotalWeight(classCode, maBaiTap);
+        if (otherTotal + weight > 100 + 1e-6) {
+          return {
+            ok: false,
+            error: `Tổng trọng số của lớp sẽ thành ${(otherTotal + weight).toFixed(2)}% (vượt quá 100%).`,
+          };
+        }
+        if (it.kind === 'Quiz') {
+          const duration = Number(quizConfig.duration || 0);
+          const maxAttempts = Number(quizConfig.maxAttempts || 1);
+          const scoring = quizConfig.scoring;
+          if (!Number.isInteger(duration) || duration < 0) {
+            return { ok: false, error: 'Thời lượng Quiz phải >= 0.' };
+          }
+          if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
+            return { ok: false, error: 'Số lần làm tối đa phải >= 1.' };
+          }
+          if (scoring !== 'Lần cao nhất' && scoring !== 'Trung bình') {
+            return { ok: false, error: 'Cách tính điểm Quiz không hợp lệ.' };
+          }
+          it.duration = duration;
+          it.maxAttempts = maxAttempts;
+          it.scoring = scoring;
+        }
+        it.name = baseData.name.trim();
+        it.desc = (baseData.desc || '').trim();
+        it.posted = baseData.posted;
+        it.deadline = baseData.deadline;
+        it.weight = weight;
+        it.attachments = Array.from(new Set((attachments || []).map((x) => x.trim()).filter(Boolean)));
+        saveDB();
+        return { ok: true, item: it };
+      },
+      delete(classCode, maBaiTap) {
+        const cls = classOf(classCode);
+        const it = this.getDetail(classCode, maBaiTap);
+        if (!cls || !it) return { ok: false, error: 'Bài tập không tồn tại.' };
+        if (cls.status === 'Đã kết thúc') {
+          return { ok: false, error: `Không được xóa bài tập của lớp đã kết thúc (${cls.subject} · ${cls.name}).` };
+        }
+        const hasGradedQuiz = DB.quizAttempts.some((a) => a.itemCode === maBaiTap && a.score != null);
+        const hasGradedFile = DB.fileSubmissions.some((s) => s.itemCode === maBaiTap && s.score != null);
+        if (hasGradedQuiz || hasGradedFile) {
+          return {
+            ok: false,
+            error: `Không thể xóa "${shortTitle(it.name)}" vì đã có sinh viên được chấm điểm.`,
+          };
+        }
+        DB.quizAttempts = DB.quizAttempts.filter((a) => a.itemCode !== maBaiTap);
+        DB.fileSubmissions = DB.fileSubmissions.filter((s) => s.itemCode !== maBaiTap);
+        DB.items = DB.items.filter((i) => !(i.classCode === classCode && i.code === maBaiTap));
+        saveDB();
+        return { ok: true };
+      },
+    },
+
+    SubmissionAndQuizDAL: {
+      getFileSubmission(classCode, maBaiTap, mssv) {
+        return DB.fileSubmissions.find((s) => s.classCode === classCode && s.itemCode === maBaiTap && s.mssv === mssv) || null;
+      },
+      upsertFileSubmission(classCode, maBaiTap, mssv, { thoiGianNop }, contents) {
+        const cls = classOf(classCode);
+        const item = LMS_DAL.AssignmentDAL.getDetail(classCode, maBaiTap);
+        if (!cls || !item || item.kind !== 'Bài nộp') {
+          return { ok: false, error: 'Không tìm thấy bài tập nộp file.' };
+        }
+        if (cls.status !== 'Đang học') {
+          return { ok: false, error: `Lớp ${cls.subject} (${cls.name}) đã kết thúc, không thể nộp hoặc sửa bài nộp.` };
+        }
+        if (isNotOpenYet(item.posted)) {
+          return { ok: false, error: 'Bài tập chưa đến thời gian mở nộp.' };
+        }
+        if (!cls.studentCodes.includes(mssv)) {
+          return { ok: false, error: 'Sinh viên không thuộc lớp học phần này.' };
+        }
+        const existingSub = this.getFileSubmission(classCode, maBaiTap, mssv);
+        if (existingSub && existingSub.score != null) {
+          return { ok: false, error: 'Bài nộp đã được chấm điểm, không thể chỉnh sửa.' };
+        }
+        const cleanContents = Array.from(new Set((contents || []).map((x) => x.trim()).filter(Boolean)));
+        if (!cleanContents.length) {
+          return { ok: false, error: 'Vui lòng nhập nội dung bài nộp hoặc đính kèm ít nhất một tệp.' };
+        }
+        const status = thoiGianNop <= item.deadline ? 'Đã nộp' : 'Nộp trễ';
+        let sub = existingSub;
+        if (!sub) {
+          sub = { mssv, classCode, itemCode: maBaiTap, status, submittedAt: thoiGianNop, score: null, contents: cleanContents };
+          DB.fileSubmissions.push(sub);
+        } else {
+          sub.status = status;
+          sub.submittedAt = thoiGianNop;
+          sub.contents = cleanContents;
+        }
+        saveDB();
+        return { ok: true, submission: sub };
+      },
+      deleteFileSubmission(classCode, maBaiTap, mssv) {
+        const cls = classOf(classCode);
+        if (!cls || cls.status !== 'Đang học') {
+          return { ok: false, error: 'Không thể xóa bài nộp khi lớp đã kết thúc.' };
+        }
+        const sub = this.getFileSubmission(classCode, maBaiTap, mssv);
+        if (!sub) return { ok: false, error: 'Chưa có bài nộp để xóa.' };
+        if (sub.score != null) {
+          return { ok: false, error: 'Bài nộp đã được giảng viên chấm điểm, không thể loại bỏ.' };
+        }
+        DB.fileSubmissions = DB.fileSubmissions.filter((s) => !(s.classCode === classCode && s.itemCode === maBaiTap && s.mssv === mssv));
+        saveDB();
+        return { ok: true };
+      },
+      listQuizAttempts(classCode, maBaiTap, mssv) {
+        return DB.quizAttempts
+          .filter((a) => a.classCode === classCode && a.itemCode === maBaiTap && a.mssv === mssv)
+          .sort((a, b) => a.attemptNo - b.attemptNo);
+      },
+      createQuizAttempt(classCode, maBaiTap, mssv, { thoiGianBatDau, noiDungBaiLam, diemSo }) {
+        const cls = classOf(classCode);
+        const q = LMS_DAL.AssignmentDAL.getDetail(classCode, maBaiTap);
+        if (!cls || !q || q.kind !== 'Quiz') return { ok: false, error: 'Không tìm thấy bài Quiz.' };
+        if (cls.status !== 'Đang học') {
+          return { ok: false, error: `Lớp ${cls.subject} (${cls.name}) đã kết thúc, không thể làm Quiz.` };
+        }
+        if (isNotOpenYet(q.posted)) {
+          return { ok: false, error: 'Bài Quiz chưa đến thời gian mở.' };
+        }
+        if (isOverdue(q.deadline)) {
+          return { ok: false, error: 'Bài Quiz đã quá hạn làm bài.' };
+        }
+        if (!cls.studentCodes.includes(mssv)) {
+          return { ok: false, error: 'Sinh viên không thuộc danh sách lớp.' };
+        }
+        const existing = this.listQuizAttempts(classCode, maBaiTap, mssv);
+        if (existing.length >= q.maxAttempts) {
+          return { ok: false, error: `Bạn đã hết ${q.maxAttempts} lượt làm bài cho Quiz này.` };
+        }
+        const nextNo = existing.length + 1;
+        const attempt = {
+          mssv,
+          classCode,
+          itemCode: maBaiTap,
+          attemptNo: nextNo,
+          startedAt: thoiGianBatDau || nowStr(true),
+          content: noiDungBaiLam,
+          score: diemSo != null ? round2(diemSo) : null,
+        };
+        DB.quizAttempts.push(attempt);
+        saveDB();
+        return { ok: true, attempt };
+      },
+      saveGradesBatch(classCode, maBaiTap, gradesByMssv) {
+        const cls = classOf(classCode);
+        const item = LMS_DAL.AssignmentDAL.getDetail(classCode, maBaiTap);
+        if (!cls || !item) return { ok: false, error: 'Không tìm thấy lớp hoặc bài tập.' };
+        if (cls.status !== 'Đang học') {
+          return { ok: false, error: 'Lớp học đã kết thúc, bảng điểm đã khóa.' };
+        }
+        for (const [mssv, raw] of Object.entries(gradesByMssv)) {
+          if (raw && typeof raw === 'object' && raw.attempts) {
+            for (const valRaw of Object.values(raw.attempts)) {
+              if (valRaw === '' || valRaw == null) continue;
+              const num = Number(valRaw);
+              if (Number.isNaN(num) || num < 0 || num > 10) {
+                return { ok: false, error: `Điểm của sinh viên ${mssv} phải nằm trong khoảng 0.00 đến 10.00.` };
+              }
+            }
+          } else {
+            if (raw === '' || raw == null) continue;
+            const num = Number(raw);
+            if (Number.isNaN(num) || num < 0 || num > 10) {
+              return { ok: false, error: `Điểm của sinh viên ${mssv} phải nằm trong khoảng 0.00 đến 10.00.` };
+            }
+          }
+        }
+        Object.entries(gradesByMssv).forEach(([mssv, raw]) => {
+          if (item.kind === 'Bài nộp') {
+            const val = raw === '' || raw == null ? null : round2(raw);
+            const sub = this.getFileSubmission(classCode, maBaiTap, mssv);
+            if (sub) {
+              sub.score = val;
+            } else if (val != null) {
+              // Tuân thủ chk_nop_bai_thoi_gian: Chưa nộp -> ThoiGianNop = NULL
+              DB.fileSubmissions.push({
+                mssv,
+                classCode,
+                itemCode: maBaiTap,
+                status: 'Chưa nộp',
+                submittedAt: null,
+                score: val,
+                contents: [],
+              });
+            }
+          } else {
+            const attempts = this.listQuizAttempts(classCode, maBaiTap, mssv);
+            if (raw && typeof raw === 'object' && raw.attempts) {
+              Object.entries(raw.attempts).forEach(([no, valRaw]) => {
+                const att = attempts.find((a) => String(a.attemptNo) === String(no));
+                if (att) att.score = valRaw === '' || valRaw == null ? null : round2(valRaw);
+              });
+            } else {
+              const val = raw === '' || raw == null ? null : round2(raw);
+              if (attempts.length) {
+                attempts.forEach((a) => { a.score = val; });
+              } else if (val != null) {
+                DB.quizAttempts.push({
+                  mssv,
+                  classCode,
+                  itemCode: maBaiTap,
+                  attemptNo: 1,
+                  startedAt: nowStr(true),
+                  content: 'Chấm trực tiếp',
+                  score: val,
+                });
+              }
+            }
+          }
+        });
+        saveDB();
+        return { ok: true };
+      },
+    },
+
+    // Gắn với 2 Stored Functions Mục 2.4 & Trigger 2.2.2 DiemTrungBinh (TV4)
+    GradebookDAL: {
+      computeQuizFinalScore(maBaiTap, mssv) {
+        const val = computeQuizScoreOn(DB, maBaiTap, mssv);
+        return val != null ? round2(val) : null;
+      },
+      computeStudentClassAvg(classCode, mssv) {
+        return computeStudentClassAvgOn(DB, classCode, mssv);
+      },
+      getStudentGradeReport(classCode, mssv) {
+        const cls = classOf(classCode);
+        const st = studentOf(mssv);
+        if (!cls || !st) return null;
+        const items = LMS_DAL.AssignmentDAL.listByClass(classCode, { sortBy: 'posted_asc' }).sort((a, b) =>
+          String(a.posted).localeCompare(String(b.posted)) || a.code.localeCompare(b.code)
+        );
+        const rows = items.map((it) => {
+          const rec = getRecord(it, mssv);
+          return { item: it, rec };
+        });
+        const avg = this.computeStudentClassAvg(classCode, mssv);
+        return { cls, student: st, rows, diemTrungBinh: avg };
+      },
+      getClassGradebook(classCode) {
+        const cls = classOf(classCode);
+        if (!cls) return null;
+        const items = classItems(classCode).slice().sort((a, b) => String(a.posted).localeCompare(String(b.posted)));
+        const students = classStudents(cls);
+        return { cls, items, students };
+      },
+      computeStudentOverallGPA(mssv) {
+        const list = DB.enrollments.filter((e) => e.mssv === mssv);
+        const graded = list.filter((e) => e.diemTrungBinh != null).map((e) => Number(e.diemTrungBinh));
+        return {
+          tongSoLopThamGia: list.length,
+          soLopDaCoDiem: graded.length,
+          gpa: graded.length ? round2(graded.reduce((a, b) => a + b, 0) / graded.length).toFixed(2) : '—',
+        };
+      },
+    },
+
+    ForumDAL: {
+      listForumsByClass(classCode) {
+        return classForums(classCode);
+      },
+      createForum(classCode, { name, teacherCode }) {
+        const cls = classOf(classCode);
+        if (!cls) return { ok: false, error: 'Không tìm thấy lớp học.' };
+        if (cls.status !== 'Đang học') return { ok: false, error: 'Lớp học đã kết thúc, diễn đàn ở chế độ chỉ xem.' };
+        if (!name || !name.trim()) return { ok: false, error: 'Vui lòng nhập tên diễn đàn.' };
+        const newCode = nextSeq(`${classCode}_FR`, classForums(classCode).map((f) => f.code), 2);
+        const obj = { code: newCode, classCode, name: name.trim(), teacherCode };
+        DB.forums.push(obj);
+        saveDB();
+        return { ok: true, forum: obj };
+      },
+      createPost(classCode, forumCode, { title, content, session, parent = null }) {
+        const cls = classOf(classCode);
+        if (!cls || cls.status !== 'Đang học') return { ok: false, error: 'Lớp học đã kết thúc, diễn đàn ở chế độ chỉ xem.' };
+        const postCode = nextSeq(`${forumCode}_`, DB.posts.filter((p) => p.forum === forumCode).map((p) => p.code), 2);
+        const isLect = session.role === 'lecturer';
+        const post = {
+          code: postCode,
+          forum: forumCode,
+          classCode,
+          title: title.trim(),
+          content: content.trim(),
+          time: nowStr(true),
+          teacherCode: isLect ? session.code : null,
+          mssv: isLect ? null : session.code,
+          authorAccount: session.account,
+          author: session.name,
+          parent: parent || null,
+        };
+        DB.posts.push(post);
+        saveDB();
+        return { ok: true, post };
+      },
+      updatePost(postCode, authorAccount, { title, content }) {
+        const p = DB.posts.find((x) => x.code === postCode);
+        if (!p || p.authorAccount !== authorAccount) {
+          return { ok: false, error: 'Bạn chỉ được sửa bài viết do chính mình đăng.' };
+        }
+        const cls = classOf(p.classCode);
+        if (!cls || cls.status !== 'Đang học') return { ok: false, error: 'Lớp học đã kết thúc, diễn đàn ở chế độ chỉ xem.' };
+        p.title = title.trim();
+        p.content = content.trim();
+        saveDB();
+        return { ok: true, post: p };
+      },
+      deletePost(postCode) {
+        const target = DB.posts.find((p) => p.code === postCode);
+        if (target) {
+          const cls = classOf(target.classCode);
+          if (!cls || cls.status !== 'Đang học') return { ok: false, error: 'Lớp học đã kết thúc, diễn đàn ở chế độ chỉ xem.' };
+        }
+        const delSet = new Set(getPostDescendants(postCode));
+        DB.posts = DB.posts.filter((p) => !delSet.has(p.code));
+        saveDB();
+        return { ok: true, deletedCount: delSet.size };
+      },
+    },
+
+    DashboardNotificationDAL: {
+      getAdminStats() {
+        return {
+          subjects: DB.subjects.length,
+          classes: DB.classes.length,
+          admins: DB.users.filter((u) => u.role === 'Quản trị viên').length,
+          lecturers: DB.users.filter((u) => u.role === 'Giảng viên').length,
+          students: DB.users.filter((u) => u.role === 'Sinh viên').length,
+          inactive: DB.users.filter((u) => u.status === 'Inactive').length,
+        };
+      },
+      getStudentTimeline(mssv) {
+        const out = [];
+        DB.classes
+          .filter((c) => c.studentCodes.includes(mssv) && c.status === 'Đang học')
+          .forEach((c) => {
+            classItems(c.code).forEach((it) => {
+              const rec = getRecord(it, mssv);
+              if (it.kind === 'Quiz') {
+                if (rec.status === 'Chưa làm' && !isOverdue(it.deadline)) out.push({ cls: c, item: it, rec });
+              } else if (rec.status === 'Chưa nộp') {
+                out.push({ cls: c, item: it, rec });
+              }
+            });
+          });
+        return out.sort((a, b) => String(a.item.deadline).localeCompare(String(b.item.deadline)));
+      },
+      getLecturerPendingGrading(teacherCode) {
+        const out = [];
+        DB.classes
+          .filter((c) => c.teacherCode === teacherCode && c.status === 'Đang học')
+          .forEach((c) => {
+            classItems(c.code).forEach((it) => {
+              const cnt = classStudents(c).filter((st) => {
+                const rec = getRecord(it, st.code);
+                return rec.status !== 'Chưa nộp' && rec.status !== 'Chưa làm' && rec.score == null;
+              }).length;
+              if (cnt > 0) out.push({ cls: c, item: it, count: cnt });
+            });
+          });
+        return out;
+      },
+    },
+  };
+  // Public contract is async and server-backed; legacy render getters remain private.
+  window.LMS_DAL = Object.freeze({
+    AuthDAL: Object.freeze({
+      getActiveSessionUser: () => window.LMS_API.request('/auth/session'),
+      login: (identifier, password) => window.LMS_API.request('/auth/login', { method: 'POST', body: { identifier, password } }),
+    }),
+    UserDAL: Object.freeze({
+      listUsers: (filters = {}) => window.LMS_API.request('/users?' + new URLSearchParams(filters)),
+      listByRole: role => window.LMS_API.request('/users?' + new URLSearchParams({ role })),
+      getByAccount: account => window.LMS_API.request('/users/' + encodeURIComponent(account)),
+    }),
+    SubjectDAL: Object.freeze({
+      listSubjects: () => window.LMS_API.request('/subjects'),
+      getByCode: value => window.LMS_API.request('/subjects/' + encodeURIComponent(value)),
+    }),
+  });
+
+>>>>>>> 458b88a (feat(tv6): add MySQL backend and CO2014 integration)
   /* ---------- 4. Helper dựng giao diện chuẩn BK-LMS ---------- */
   const btnCls = (cls) => {
     const t = String(cls).split(/\s+/).filter(Boolean);
@@ -681,6 +1731,7 @@
       </aside>`;
   }
 
+<<<<<<< HEAD
   function buildNotifications() {
     const s = CTX.session;
     if (!s) return [];
@@ -801,6 +1852,12 @@
       </section>
     </div>`;
   }
+=======
+  // Thông báo nhanh trên chuông navbar theo từng vai trò
+  function buildNotifications() { return []; }
+
+  function renderLoginView() { return renderLiveLogin(); }
+>>>>>>> 458b88a (feat(tv6): add MySQL backend and CO2014 integration)
 
   function forumPage() {
     const c = cur();
@@ -1169,6 +2226,7 @@
 
     'admin/user-create': {
       nav: 'user-create',
+<<<<<<< HEAD
       render: () =>
         head('Tạo người dùng', 'Thuộc tính phức hợp Họ và tên tách thành Họ (Ho) + Tên (Ten); chọn phân lớp để nhập đúng mã', '', [['Người dùng', 'users.html']]) +
         card(
@@ -1193,6 +2251,38 @@
             <div class="form-actions"><a class="btn" href="users.html">Hủy</a><button class="btn primary" type="submit">Tạo tài khoản</button></div>
           </form>`
         ),
+=======
+      render: () => {
+        const admins = LMS_DAL.UserDAL.listByRole('Quản trị viên');
+        return (
+          head('Tạo người dùng', '', '', [['Người dùng', 'users.html']]) +
+          card(
+            `<form id="form-user-create">
+              <div class="form-grid">
+                ${field('Vai trò', '<select name="role" data-switch><option value="student">Sinh viên</option><option value="lecturer">Giảng viên</option><option value="admin">Quản trị viên</option></select>')}
+                ${field('Trạng thái', '<select name="status"><option value="Active">Active</option><option value="Inactive">Inactive</option></select>')}
+                ${field('Họ và tên đệm', '<input name="ho" required placeholder="VD: Nguyễn Minh">')}
+                ${field('Tên', '<input name="ten" required placeholder="VD: Khôi">')}
+                ${field('Email', '<input type="email" name="email" required placeholder="khoi.nguyen@gmail.com">')}
+                ${field('Tên tài khoản', '<input name="account" required placeholder="VD: khoi.nguyen">')}
+                ${field('Mật khẩu', '<input type="password" name="password" required pattern="[!-~]{8,200}" placeholder="Từ 8 đến 200 ký tự ASCII">')}
+                <div data-for="student">${field('MSSV', '<input name="mssv" pattern="[0-9]{6}" placeholder="6 chữ số (VD: 250999)" required>')}</div>
+                <div data-for="lecturer" class="hidden">${field('Mã giảng viên', '<input name="teacherCode" pattern="[0-9]{6}" placeholder="6 chữ số (VD: 230001)" required>')}</div>
+                <div data-for="admin" class="hidden">
+                  ${field('Mã cán bộ', '<input name="adminCode" pattern="[0-9]{5}" placeholder="5 chữ số (VD: 00007)" required>')}
+                  ${field('QTV cấp trên (tùy chọn)', `<select name="managerAdminCode"><option value="">-- Không chọn --</option>${admins.map((a) => `<option value="${esc(a.code)}">${esc(a.code)} - ${esc(a.name)}</option>`).join('')}</select>`)}
+                </div>
+                <div class="full">${field(
+                  'Số điện thoại',
+                  '<div id="phone-list"><div class="phone-row"><input name="phone[]" pattern="(\\+84|0)[0-9]{9}" placeholder="VD: +84901234567" required></div></div><button class="btn btn-secondary btn-sm mt-1" type="button" data-add-phone="#phone-list">+ Thêm số điện thoại</button>'
+                )}</div>
+              </div>
+              <div class="form-actions"><a class="btn" href="users.html">Hủy</a><button class="btn primary" type="submit">Tạo tài khoản</button></div>
+            </form>`
+          )
+        );
+      },
+>>>>>>> 458b88a (feat(tv6): add MySQL backend and CO2014 integration)
     },
 
     'admin/user-edit': {
@@ -1211,6 +2301,7 @@
           head(`Chỉnh sửa người dùng ${u.account}`, meta([['Tên tài khoản', code(u.account)], ['Vai trò', esc(u.role)]]), '', [['Người dùng', 'users.html']]) +
           card(
             `<form id="form-user-edit" data-account="${esc(u.account)}">
+<<<<<<< HEAD
               ${field(idTitle, `<input value="${esc(u.code)}" disabled>`)}
               ${field('Họ (Ho)', `<input name="ho" required value="${esc(u.ho)}">`)}
               ${field('Tên (Ten)', `<input name="ten" required value="${esc(u.ten)}">`)}
@@ -1218,6 +2309,18 @@
               ${field('Trạng thái (TrangThai)', `<select name="status"${u.account === CTX.session.account ? ' disabled' : ''}><option value="Active"${u.status === 'Active' ? ' selected' : ''}>Active</option><option value="Inactive"${u.status === 'Inactive' ? ' selected' : ''}>Inactive</option></select>`)}
               ${field('Số điện thoại (đa trị)', `<div id="phone-list">${phonesHtml}</div><button class="btn btn-secondary btn-sm mt-1" type="button" data-add-phone="#phone-list">+ Thêm số điện thoại</button>`)}
               ${field('Mật khẩu mới', '<input type="password" name="password" pattern="[!-~]{6,}" placeholder="Để trống nếu không đổi">', 'Ký tự ASCII từ 33 đến 126')}
+=======
+              ${field(codeLabel, `<input value="${esc(u.code)}" disabled>`)}
+              ${field('Họ và tên đệm', `<input name="ho" required value="${esc(u.ho)}">`)}
+              ${field('Tên', `<input name="ten" required value="${esc(u.ten)}">`)}
+              ${field('Email', `<input value="${esc(u.email)}" disabled>`)}
+              ${field('Trạng thái', `<select name="status"${isSelf ? ' disabled' : ''}><option value="Active"${u.status === 'Active' ? ' selected' : ''}>Active</option><option value="Inactive"${u.status === 'Inactive' ? ' selected' : ''}>Inactive</option></select>`, isSelf ? 'Không thể tự khóa tài khoản đang đăng nhập' : '')}
+              ${u.role === 'Quản trị viên'
+                ? field('QTV cấp trên', `<select name="managerAdminCode"><option value="">-- Không có --</option>${admins.map((a) => `<option value="${esc(a.code)}"${curManager === a.code ? ' selected' : ''}>${esc(a.code)} - ${esc(a.name)}</option>`).join('')}</select>`)
+                : ''}
+              ${field('Số điện thoại', `<div id="phone-list">${phonesHtml}</div><button class="btn btn-secondary btn-sm mt-1" type="button" data-add-phone="#phone-list">+ Thêm số điện thoại</button>`)}
+              ${field('Mật khẩu mới', '<input type="password" name="password" pattern="[!-~]{8,200}" placeholder="Để trống nếu không đổi">')}
+>>>>>>> 458b88a (feat(tv6): add MySQL backend and CO2014 integration)
               <div class="form-actions"><a class="btn" href="users.html">Hủy</a><button class="btn primary" type="submit">Lưu thay đổi</button></div>
             </form>`
           )
@@ -1784,11 +2887,19 @@
             <div class="form-grid">
               ${field('Tên tài khoản', `<input value="${esc(u.account)}" disabled>`)}
               ${field('MSSV', `<input value="${esc(u.code)}" disabled>`)}
+<<<<<<< HEAD
               ${field('Email', `<input value="${esc(u.account)}@hcmut.edu.vn" disabled>`)}
               ${field('Họ (Ho)', `<input name="ho" required value="${esc(u.ho)}">`)}
               ${field('Tên (Ten)', `<input name="ten" required value="${esc(u.ten)}">`)}
               ${field('Số điện thoại (đa trị)', `<div id="phone-list">${phonesHtml}</div><button class="btn btn-secondary btn-sm mt-1" type="button" data-add-phone="#phone-list">+ Thêm số điện thoại</button>`)}
               <div class="full">${field('Mật khẩu mới', '<input type="password" name="password" pattern="[!-~]{6,}" placeholder="Để trống nếu không đổi">', 'Ký tự ASCII từ 33 đến 126, áp dụng ngay cho lần đăng nhập kế tiếp')}</div>
+=======
+              ${field('Email', `<input value="${esc(u.email)}" disabled>`)}
+              ${field('Họ và tên đệm', `<input name="ho" required value="${esc(u.ho)}">`)}
+              ${field('Tên', `<input name="ten" required value="${esc(u.ten)}">`)}
+              ${field('Số điện thoại', `<div id="phone-list">${phonesHtml}</div><button class="btn btn-secondary btn-sm mt-1" type="button" data-add-phone="#phone-list">+ Thêm số điện thoại</button>`, 'Định dạng +84xxxxxxxxx (tự đổi đầu 0 sang +84)')}
+              <div class="full">${field('Mật khẩu mới', '<input type="password" name="password" pattern="[!-~]{8,200}" placeholder="Để trống nếu không đổi">')}</div>
+>>>>>>> 458b88a (feat(tv6): add MySQL backend and CO2014 integration)
             </div>
             <div class="form-actions">
               <button class="btn" type="button" data-show="#view-profile" data-hide="#edit-profile">Hủy</button>
@@ -2277,6 +3388,199 @@
   };
 
   /* ---------- 7. Mount, Route Guard & Layout BK-LMS ---------- */
+  /* TV6: load only authorized page data, then reuse the existing templates. */
+  const apiRequest = (path, options) => {
+    if (!window.LMS_API) return Promise.reject(new Error('Thiếu API client. Hãy mở trang qua server ứng dụng.'));
+    return window.LMS_API.request(path, options);
+  };
+  function renderLiveLogin() {
+    return `<div class="login-shell"><div class="login-box">
+      <div class="login-logo-wrap">${brandImg('login-logo-img', 'BK-LMS')}</div>
+      <h1 class="mb-3">Đăng nhập BK-LMS</h1>
+      ${liveSession ? `<p>Đang đăng nhập: <strong>${esc(liveSession.name)}</strong>. <a href="${CTX.root}${ROLES[liveSession.role].home}">Vào trang chủ</a></p><button type="button" class="btn btn-secondary mb-3" data-logout>Đăng xuất</button>` : ''}
+      <div id="login-error" class="alert alert-danger hidden" role="alert"></div>
+      <form data-login data-next="${esc(qp('next'))}">
+        <label for="login-user" class="form-label">Tên tài khoản / Email / Mã số</label>
+        <input id="login-user" name="user" autocomplete="username" required>
+        <label for="login-pass" class="form-label mt-3">Mật khẩu</label>
+        <input id="login-pass" type="password" name="pass" autocomplete="current-password" required>
+        <button class="btn primary mt-3" type="submit">Đăng nhập</button>
+      </form>
+    </div><p class="alert alert-info mt-3">Bản thử TV6 · dữ liệu MySQL thử nghiệm, chưa phải CSDL chính thức của nhóm. Tài khoản thử được ghi trong hướng dẫn chạy local.</p></div>`;
+  }
+  function renderLiveProfile() {
+    const u = liveSession.user;
+    const phoneRows = (u.phones.length ? u.phones : ['']).map((p, i) =>
+      `<div class="phone-row"><input name="phone[]" value="${esc(p)}" pattern="(\\+84|0)[0-9]{9}" placeholder="+84901234567">${i ? '<button type="button" class="btn btn-link" data-remove-phone>Xóa</button>' : ''}</div>`).join('');
+    return head('Hồ sơ cá nhân', meta([['Tài khoản', code(u.account)], ['MSSV', code(u.code)], ['Email', esc(u.email)]])) +
+      card(`<form id="form-profile"><div class="form-grid">
+        ${field('Họ và tên đệm', `<input name="ho" required value="${esc(u.ho)}">`)}
+        ${field('Tên', `<input name="ten" required value="${esc(u.ten)}">`)}
+        ${field('Số điện thoại', `<div id="phone-list">${phoneRows}</div><button type="button" class="btn btn-secondary btn-sm mt-1" data-add-phone="#phone-list">+ Thêm số điện thoại</button>`)}
+        ${field('Mật khẩu mới', '<input type="password" name="password" autocomplete="new-password" pattern="[!-~]{8,200}" placeholder="Để trống nếu không đổi">')}
+        </div><div class="form-actions"><button type="submit" class="btn primary">Lưu thay đổi</button></div></form>`) +
+      card('<h2>Kết quả học tập</h2><p>GPA và bảng điểm sẽ được nối khi module TV4 được bàn giao.</p>');
+  }
+  function renderLiveClasses() {
+    return head(CTX.role === 'lecturer' ? 'Các lớp đang dạy' : 'Các lớp của tôi') +
+      card(table(['Môn học', 'Học kỳ', 'Lớp', 'Trạng thái'], liveData.classes.map(c =>
+        [`${code(c.subject)} ${esc(c.subjectName || '')}`, esc(c.term), code(c.name), sbadge(c.status)]), { empty: 'Chưa được phân vào lớp nào.' })) +
+      '<p class="muted">Danh sách đọc từ MySQL thử nghiệm. Quản lý lớp và nội dung học tập sẽ được nối bởi các module còn lại.</p>';
+  }
+  PAGES['student/profile'].render = renderLiveProfile;
+  PAGES['student/courses'].render = renderLiveClasses;
+  PAGES['lecturer/courses'].render = renderLiveClasses;
+  PAGES['admin/dashboard'].render = () => head('Quản trị TV6') + card(
+    '<h2>Quản lý hệ thống</h2>' + list(['<a href="users.html">Người dùng</a>', '<a href="subjects.html">Môn học</a>']) +
+    '<p class="muted">Thống kê và quản lý lớp học thuộc TV5, chưa được nối trong bản thử TV6.</p>');
+
+  let apiPageReady = false;
+  async function mount() {
+    const version = ++mountVersion;
+    apiPageReady = false;
+    CTX.role = document.body.dataset.role || '';
+    CTX.root = document.body.dataset.root || '';
+    document.body.innerHTML = '<main class="p-4" role="status">Đang kết nối hệ thống…</main>';
+    try {
+      const session = await apiRequest('/auth/session');
+      if (version !== mountVersion) return;
+      liveSchemaKind = session.schemaKind || 'demo';
+      const u = session.user;
+      liveSession = u ? { ...u, role: u.roleKey, user: u } : null;
+      CTX.session = liveSession;
+      const key = document.body.dataset.page || 'index';
+      const pageKey = CTX.role ? `${CTX.role}/${key}` : key;
+      const allowed = new Set(['index', 'login', 'sitemap', 'admin/dashboard', 'admin/users', 'admin/user-create', 'admin/user-edit', 'admin/subjects', 'admin/subject-create', 'student/profile', 'student/courses', 'lecturer/courses']);
+      if (CTX.role && liveSession && CTX.role === liveSession.role) {
+        if (['admin/users', 'admin/user-create', 'admin/user-edit', 'admin/subjects', 'admin/subject-create'].includes(pageKey)) {
+          DB.users = await apiRequest('/users');
+          DB.quanLyQtv = DB.users.filter(x => x.roleKey === 'admin' && x.managerAdminCode).map(x => [x.managerAdminCode, x.code]);
+        }
+        if (['admin/subjects', 'admin/subject-create'].includes(pageKey)) {
+          [DB.subjects, liveData.departments] = await Promise.all([apiRequest('/subjects'), apiRequest('/departments')]);
+        }
+        if (pageKey === 'student/profile') {
+          const me = await apiRequest('/me');
+          liveSession = { ...me, role: me.roleKey, user: me };
+        }
+        if (['student/courses', 'lecturer/courses'].includes(pageKey)) liveData.classes = await apiRequest('/my-classes');
+        if (version !== mountVersion) return;
+        if (!allowed.has(pageKey)) {
+          CTX.session = liveSession;
+          renderShell(wrapRegion(head('Chức năng chưa tích hợp') + card('<p>Trang này thuộc module khác của nhóm. Bản thử hiện chỉ nối phần TV6 với MySQL.</p>')), '');
+          finishApiShell();
+          return;
+        }
+      }
+      if (version !== mountVersion) return;
+      mountLegacy();
+      apiPageReady = true;
+      finishApiShell();
+      const subjectForm = $('#form-subject');
+      if (subjectForm && liveSchemaKind !== 'co2014') {
+        const current = DB.subjects.find(s => s.code === subjectForm.dataset.edit);
+        const options = liveData.departments.map(d => `<option value="${esc(d.code)}"${(current?.departmentCode || current?.khoa) === d.code ? ' selected' : ''}>${esc(d.code)} — ${esc(d.name)}</option>`).join('');
+        $('.form-grid', subjectForm).insertAdjacentHTML('beforeend', field('Khoa', `<select name="departmentCode" required>${options}</select>`));
+        // The field was added after the template decoration pass.
+        $('[name="departmentCode"]', subjectForm).className = 'form-select';
+      }
+    } catch (error) {
+      if (version !== mountVersion) return;
+      document.body.innerHTML = `<main class="p-4"><h1>Chưa tải được dữ liệu</h1><p role="alert">${esc(error.message)}</p><button type="button" class="btn btn-primary" data-api-retry>Thử lại</button> <a href="${CTX.root}login.html">Trang đăng nhập</a></main>`;
+    }
+  }
+  function finishApiShell() {
+    $$('[data-reset-demo], [data-demo-fill], [data-demo-login], [data-toggle-demo-all]').forEach(el => el.remove());
+  }
+  async function runApiAction(el, action) {
+    const buttons = el.matches('form') ? $$('button[type="submit"]', el) : [el];
+    if (el.dataset.busy) return;
+    el.dataset.busy = '1';
+    const states = buttons.map(button => button.disabled);
+    buttons.forEach(button => { button.disabled = true; });
+    try { await action(); }
+    catch (error) {
+      if (error.status === 401 && !el.hasAttribute('data-login')) {
+        liveSession = null;
+        location.href = CTX.root + 'login.html';
+        return;
+      }
+      const box = $('#login-error');
+      if (box) { box.textContent = error.message; box.classList.remove('hidden'); }
+      else toast(error.message);
+    } finally {
+      delete el.dataset.busy;
+      buttons.forEach((button, i) => { button.disabled = states[i]; });
+    }
+  }
+  document.addEventListener('submit', e => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const f = e.target;
+    if (!apiPageReady) return;
+    const val = name => f.elements.namedItem(name)?.value.trim() || '';
+    const phones = () => $$('input[name="phone[]"]', f).map(x => x.value.trim()).filter(Boolean);
+    const selected = name => Array.from(f.elements.namedItem(name)?.selectedOptions || []).map(x => x.value);
+    runApiAction(f, async () => {
+      if (f.hasAttribute('data-login')) {
+        const result = await apiRequest('/auth/login', { method: 'POST', body: { identifier: val('user'), password: f.elements.password?.value || f.elements.pass.value } });
+        const role = result.user.roleKey;
+        const next = f.dataset.next || '';
+        // Only the known role's relative HTML paths may be redirect targets.
+        const target = new URL(next || ROLES[role].home, location.origin + '/');
+        const safe = target.origin === location.origin && target.pathname.startsWith('/' + role + '/') && target.pathname.endsWith('.html') && !next.includes('\\');
+        location.href = CTX.root + (safe ? target.pathname.slice(1) + target.search : ROLES[role].home);
+        return;
+      }
+      if (f.id === 'form-user-create') {
+        const roleKey = val('role');
+        await apiRequest('/users', { method: 'POST', body: { account: val('account'), email: val('email'), ho: val('ho'), ten: val('ten'), password: f.elements.password.value, status: val('status'), roleKey,
+          code: val(roleKey === 'admin' ? 'adminCode' : roleKey === 'lecturer' ? 'teacherCode' : 'mssv'), phones: phones(), managerAdminCode: val('managerAdminCode') } });
+        setFlash('Đã tạo tài khoản trong MySQL.'); location.href = 'users.html'; return;
+      }
+      if (f.id === 'form-user-edit') {
+        const body = { ho: val('ho'), ten: val('ten'), status: val('status'), phones: phones(), password: f.elements.password.value };
+        if (f.elements.managerAdminCode) body.managerAdminCode = val('managerAdminCode');
+        await apiRequest('/users/' + encodeURIComponent(f.dataset.account), { method: 'PATCH', body });
+        setFlash('Đã cập nhật người dùng.'); location.href = 'users.html'; return;
+      }
+      if (f.id === 'form-subject') {
+        const edit = f.dataset.edit;
+        await apiRequest('/subjects' + (edit ? '/' + encodeURIComponent(edit) : ''), { method: edit ? 'PATCH' : 'POST', body: { code: val('code'), name: val('name'), departmentCode: val('departmentCode'), admins: selected('admins') } });
+        setFlash('Đã lưu môn học trong MySQL.'); location.href = 'subjects.html'; return;
+      }
+      if (f.id === 'form-profile') {
+        await apiRequest('/me', { method: 'PATCH', body: { ho: val('ho'), ten: val('ten'), password: f.elements.password.value, phones: phones() } });
+        setFlash('Đã cập nhật hồ sơ cá nhân.'); await mount(); return;
+      }
+      throw new Error('Chức năng này chưa được nối API trong phần TV6.');
+    });
+  }, true);
+  document.addEventListener('click', e => {
+    const el = e.target.closest('[data-api-retry], [data-logout], [data-delete-user], [data-toggle-user], [data-delete-subject], [data-reset-demo], [data-demo-login], [data-demo-fill]');
+    if (!el) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (el.disabled) return;
+    if (el.hasAttribute('data-api-retry')) { mount(); return; }
+    runApiAction(el, async () => {
+      if (el.hasAttribute('data-logout')) {
+        await apiRequest('/auth/logout', { method: 'POST' });
+        liveSession = null; location.href = CTX.root + 'login.html'; return;
+      }
+      if (el.dataset.deleteUser) {
+        if (!confirm('Xóa người dùng ' + el.dataset.deleteUser + '?')) return;
+        await apiRequest('/users/' + encodeURIComponent(el.dataset.deleteUser), { method: 'DELETE' });
+      } else if (el.dataset.toggleUser) {
+        const u = DB.users.find(x => x.account === el.dataset.toggleUser);
+        await apiRequest('/users/' + encodeURIComponent(u.account) + '/status', { method: 'PATCH', body: { status: u.status === 'Active' ? 'Inactive' : 'Active' } });
+      } else if (el.dataset.deleteSubject) {
+        if (!confirm('Xóa môn học ' + el.dataset.deleteSubject + '?')) return;
+        await apiRequest('/subjects/' + encodeURIComponent(el.dataset.deleteSubject), { method: 'DELETE' });
+      } else throw new Error('Thao tác mock không được phép trong chế độ MySQL.');
+      setFlash('Đã cập nhật dữ liệu MySQL.'); await mount();
+    });
+  }, true);
+
   function applySwitch(select) {
     const scope = select.form || document;
     $$('[data-for]', scope).forEach((el) => el.classList.toggle('hidden', el.dataset.for !== select.value));
@@ -2367,7 +3671,6 @@
             <div class="dropdown-header">${esc(s.name)} (${esc(s.account)})</div>
             ${role === 'student' ? `<a class="dropdown-item" href="${CTX.root}student/profile.html">Hồ sơ cá nhân</a>` : ''}
             <a class="dropdown-item" href="${CTX.root}login.html">Chuyển tài khoản</a>
-            <button class="dropdown-item" type="button" data-reset-demo>Khôi phục dữ liệu mẫu</button>
             <div class="dropdown-divider"></div>
             <button class="dropdown-item text-danger" type="button" data-logout>Thoát (Đăng xuất)</button>
           </div></div></div></div>`
@@ -2382,12 +3685,11 @@
       </div></nav>
       ${withDrawer ? renderCourseDrawer() : ''}
       <div id="page" class="drawers">
-        <div id="topofscroll" class="main-inner">${innerHtml}</div>
+        <div id="topofscroll" class="main-inner"><div class="alert alert-info" role="note">TV6 · DỮ LIỆU MYSQL THỬ NGHIỆM · Chưa đối chiếu schema chính thức.</div>${innerHtml}</div>
         <footer id="page-footer" class="bk-footer">
           <div class="footer-inner">
             <span>BK-LMS · Hệ thống quản lý học tập, Trường Đại học Bách khoa — ĐHQG-HCM</span>
             <div class="footer-links">
-              <button type="button" data-reset-demo>Khôi phục dữ liệu mẫu</button>
               <a href="${CTX.root}sitemap.html">Sơ đồ trang (Dev)</a>
             </div>
           </div>
@@ -2403,7 +3705,7 @@
     countdownTimers = [];
   }
 
-  function mount() {
+  function mountLegacy() {
     clearTimers();
     const b = document.body;
     const role = b.dataset.role || '';

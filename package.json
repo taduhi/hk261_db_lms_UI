@@ -1,0 +1,19 @@
+{
+  "name": "hk261-db-lms-ui",
+  "version": "1.0.0",
+  "private": true,
+  "description": "BK-LMS local application server",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server/index.js",
+    "dev": "node --watch --env-file-if-exists=.env server/index.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "express-session": "^1.18.2",
+    "mysql2": "^3.14.5"
+  }
+}
+
+
