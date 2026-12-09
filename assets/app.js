@@ -31,8 +31,8 @@
     forumPostData: null,
   };
 
-  const $ = (s, r = document) => r.querySelector(s);
-  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const $ = (s, r = document) => (r && typeof r.querySelector === 'function' ? r.querySelector(s) : null);
+  const $$ = (s, r = document) => (r && typeof r.querySelectorAll === 'function' ? Array.from(r.querySelectorAll(s)) : []);
   const esc = (s) =>
     String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -387,26 +387,46 @@
 
   const qp = (k, d = '') => new URLSearchParams(location.search).get(k) || d;
   const subjectOf = (c) => DB.subjects.find((s) => s.code === c) || { code: c, name: c, admins: [] };
-  const adminsList = () => DB.users.filter((u) => u.role === 'Quản trị viên');
+  const adminsList = () => DB.users.filter((u) => u.role === 'Quản trị viên' || u.roleKey === 'admin');
+  const isTopAdminUser = (u) => Boolean(u && (u.roleKey === 'admin' || u.role === 'Quản trị viên' || u.role === 'admin') && !u.managerAdminCode);
+  const getTopAdmin = () => adminsList().find((a) => !a.managerAdminCode) || null;
   const teacherOf = (c) => DB.users.find((u) => u.role === 'Giảng viên' && u.code === c) || { code: c, ho: 'Chưa', ten: 'phân công', account: '' };
   const studentOf = (mssv) => DB.users.find((u) => u.role === 'Sinh viên' && u.code === mssv);
   const userByAccount = (acc) => DB.users.find((u) => u.account === acc);
   const classOf = (c) => DB.classes.find((x) => x.code === c);
   const classKey = (subject, term, name) => `${subject}_${term}_${name}`;
   const classLabel = (c) => `${c.subject} · HK${c.term} · ${c.name}`;
-  const fileDownloadUrl = (c, filename) => {
+  const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+  const pendingFileMap = new Map();
+  let pendingFileSeq = 0;
+
+  const formatBytes = (bytes) => {
+    const n = Number(bytes || 0);
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  };
+  const fileDownloadUrl = (c, filename, inline = false) => {
     if (!c || !filename) return '';
     const text = String(filename).trim();
     if (/^https?:\/\//i.test(text)) return text;
-    return '/api/files/download?' + new URLSearchParams({
-      subject: c.subject, term: c.term, name: c.name, file: text,
-    }).toString();
+    const params = { subject: c.subject, term: c.term, name: c.name, file: text };
+    if (inline) params.inline = '1';
+    return '/api/files/download?' + new URLSearchParams(params).toString();
   };
   const isDownloadableFileName = (text) => {
     const t = String(text || '').trim();
-    if (!t || /\s{2,}/.test(t)) return false;
+    if (!t || t.length > 255 || /[\r\n]/.test(t) || /\s{2,}/.test(t)) return false;
     if (/^https?:\/\//i.test(t)) return true;
-    return /^[^\\/:*?"<>|]+\.(pdf|docx?|pptx?|xlsx?|zip|rar|7z|sql|txt|md|csv|json)$/i.test(t);
+    return /^[^\\/:*?"<>|\r\n]+\.(pdf|docx?|pptx?|xlsx?|zip|rar|7z|sql|txt|md|csv|json|xml|html|css|js|ts|py|java|cpp|c|h|hpp|drawio|png|jpe?g|gif|webp|svg)$/i.test(t);
+  };
+  const isUploadedFileName = (text) => {
+    const t = String(text || '').trim();
+    return Boolean(t) && !/^https?:\/\//i.test(t) && isDownloadableFileName(t);
+  };
+  const isInlineViewableFileName = (text) => {
+    const t = String(text || '').trim();
+    return isUploadedFileName(t) && /\.(pdf|png|jpe?g|gif|webp|svg|txt|sql|md|csv|json|xml|css|js|ts|py|java|cpp|c|h|hpp)$/i.test(t);
   };
   const renderFileBadgeOrLink = (c, text) => {
     const t = String(text || '').trim();
@@ -414,48 +434,80 @@
     if (/^https?:\/\//i.test(t)) {
       return `<a class="bk-file-chip" href="${esc(t)}" target="_blank" rel="noopener noreferrer">${esc(t)} ↗</a>`;
     }
-    if (isDownloadableFileName(t)) {
-      return `<a class="bk-file-chip" href="${esc(fileDownloadUrl(c, t))}" download="${esc(t)}">${esc(t)} ⬇</a>`;
+    if (isUploadedFileName(t)) {
+      const dlLink = `<a class="bk-file-chip" href="${esc(fileDownloadUrl(c, t, false))}" download="${esc(t)}">${esc(t)} ⬇</a>`;
+      if (isInlineViewableFileName(t)) {
+        const previewLink = `<a class="bk-file-preview" href="${esc(fileDownloadUrl(c, t, true))}" target="_blank" rel="noopener noreferrer" title="Xem trực tiếp trên trình duyệt">Xem ↗</a>`;
+        return `<span class="bk-file-group">${dlLink}${previewLink}</span>`;
+      }
+      return dlLink;
     }
     return esc(t);
   };
   const readFileAsBase64 = (file) =>
-    new Promise((resolve) => {
-      if (typeof FileReader === 'undefined' || !file || file.size > 2 * 1024 * 1024) return resolve('');
+    new Promise((resolve, reject) => {
+      if (!file) return resolve('');
+      if (file.size > MAX_UPLOAD_BYTES) {
+        return reject(new Error(`Tệp "${file.name}" vượt quá giới hạn tối đa 5 MB.`));
+      }
+      if (typeof FileReader === 'undefined') return resolve('');
       const reader = new FileReader();
       reader.onload = () => {
         const raw = String(reader.result || '');
         const comma = raw.indexOf(',');
         resolve(comma >= 0 ? raw.slice(comma + 1) : raw);
       };
-      reader.onerror = () => resolve('');
+      reader.onerror = () => reject(new Error(`Không đọc được tệp "${file.name}".`));
       reader.readAsDataURL(file);
     });
+  async function uploadSingleFile(formEl, fl) {
+    if (!fl || !fl.name) return '';
+    if (typeof FileReader === 'undefined' || !formEl?.dataset?.subject) return fl.name;
+    const b64 = await readFileAsBase64(fl);
+    if (!b64) {
+      throw new Error(`Tệp "${fl.name}" rỗng (0 byte), không thể tải lên.`);
+    }
+    const res = await apiRequest('/files/upload', {
+      method: 'POST',
+      body: {
+        subject: formEl.dataset.subject,
+        term: formEl.dataset.term,
+        name: formEl.dataset.name,
+        filename: fl.name,
+        contentBase64: b64,
+      },
+    });
+    return res?.filename || fl.name;
+  }
   async function uploadSelectedFiles(formEl, fileInput) {
     if (!fileInput || !fileInput.files || !fileInput.files.length) return [];
     const uploaded = [];
     for (const fl of Array.from(fileInput.files)) {
       if (!fl.name) continue;
-      uploaded.push(fl.name);
-      try {
-        const b64 = await readFileAsBase64(fl);
-        if (b64 && formEl?.dataset?.subject) {
-          await apiRequest('/files/upload', {
-            method: 'POST',
-            body: {
-              subject: formEl.dataset.subject,
-              term: formEl.dataset.term,
-              name: formEl.dataset.name,
-              filename: fl.name,
-              contentBase64: b64,
-            },
-          });
-        }
-      } catch (_) {
-        // Bỏ qua nếu vượt giới hạn hoặc môi trường test không hỗ trợ upload nhị phân
-      }
+      const savedName = await uploadSingleFile(formEl, fl);
+      if (savedName) uploaded.push(savedName);
     }
     return uploaded;
+  }
+  function autoResizeTextarea(el) {
+    if (!el || el.tagName !== 'TEXTAREA') return;
+    el.style.height = 'auto';
+    if (el.scrollHeight > 0) {
+      el.style.height = `${Math.max(38, el.scrollHeight + 2)}px`;
+    }
+  }
+  function syncAllAutoGrow(root = document) {
+    $$('textarea[data-autogrow]', root).forEach(autoResizeTextarea);
+  }
+  function syncReorderButtons(container) {
+    if (!container) return;
+    const rows = Array.from(container.children || []).filter((el) => el.classList?.contains?.('content-item-row'));
+    rows.forEach((row, idx) => {
+      const up = $('[data-move-up]', row);
+      const down = $('[data-move-down]', row);
+      if (up) up.disabled = idx === 0;
+      if (down) down.disabled = idx === rows.length - 1;
+    });
   }
   const fmt = (v) => (v == null || v === '' ? '—' : Number(v).toFixed(2));
   const fmtTableDate = (v) => {
@@ -647,7 +699,10 @@
     lecturer: {
       label: 'Giảng viên',
       home: 'lecturer/courses.html',
-      nav: [['Các lớp đang dạy', 'courses.html', 'courses']],
+      nav: [
+        ['Các lớp đang dạy', 'courses.html', 'courses'],
+        ['Hồ sơ cá nhân', 'profile.html', 'profile'],
+      ],
     },
   };
 
@@ -688,7 +743,7 @@
       ['materials', 'Học liệu & thông báo'], ['material-form', 'Tạo / sửa học liệu & thông báo'],
       ['assignments', 'Bài tập & Quiz'], ['assignment-form', 'Tạo / sửa bài tập & quiz'],
       ['submissions', 'Chấm điểm bài nộp / Quiz'], ['gradebook', 'Bảng điểm lớp'], ['grade-detail', 'Chi tiết điểm sinh viên'],
-      ['forum', 'Diễn đàn (tạo forum)'], ['forum-post', 'Chi tiết bài viết'], ['forum-post-edit', 'Sửa bài đăng'],
+      ['forum', 'Diễn đàn (tạo forum)'], ['forum-post', 'Chi tiết bài viết'], ['forum-post-edit', 'Sửa bài đăng'], ['profile', 'Hồ sơ cá nhân'],
     ]],
   ];
 
@@ -809,10 +864,43 @@
     return `<div id="${listId}">${arr
       .map(
         (v, idx) =>
-          `<div class="phone-row"><input name="${inputName}" value="${esc(v)}" placeholder="${esc(placeholder)}"${requiredFirst && idx === 0 ? ' required' : ''}>${idx > 0 ? '<button class="btn btn-link btn-sm text-danger" type="button" data-remove-row>Xóa</button>' : ''}</div>`
+          `<div class="phone-row"><input name="${inputName}" value="${esc(v)}" placeholder="${esc(placeholder)}"${requiredFirst && idx === 0 ? ' required' : ''}><button class="btn btn-link btn-sm text-danger" type="button" data-remove-row>Xóa</button></div>`
       )
       .join('')}</div><button class="btn btn-secondary btn-sm mt-1" type="button" data-add-row="#${listId}" data-row-name="${inputName}" data-row-ph="${esc(placeholder)}">+ Thêm mục</button>`;
   };
+
+  const renderContentEditorRow = (c, inputName, value, placeholder, { reorderable = false, maxlength = 500 } = {}) => {
+    const moveBtns = reorderable
+      ? `<div class="bk-row-move" role="group" aria-label="Di chuyển thứ tự">
+          <button class="btn btn-secondary btn-sm bk-move-btn" type="button" data-move-up title="Di chuyển lên">↑</button>
+          <button class="btn btn-secondary btn-sm bk-move-btn" type="button" data-move-down title="Di chuyển xuống">↓</button>
+        </div>`
+      : '';
+    if (isUploadedFileName(value)) {
+      return `<div class="phone-row content-item-row" data-item-kind="file">
+        ${moveBtns}
+        <div class="bk-staged-file flex-grow-1">
+          ${renderFileBadgeOrLink(c, value)}
+          <input type="hidden" name="${esc(inputName)}" value="${esc(value)}">
+        </div>
+        <button class="btn btn-link btn-sm text-danger" type="button" data-remove-row>Xóa</button>
+      </div>`;
+    }
+    return `<div class="phone-row content-item-row" data-item-kind="text">
+      ${moveBtns}
+      <textarea class="form-control bk-autogrow" name="${esc(inputName)}" rows="1" maxlength="${maxlength}" data-autogrow placeholder="${esc(placeholder)}">${esc(value)}</textarea>
+      <button class="btn btn-link btn-sm text-danger" type="button" data-remove-row>Xóa</button>
+    </div>`;
+  };
+
+  const renderAttachmentChipRow = (c, inputName, filename) =>
+    `<div class="phone-row content-item-row" data-item-kind="file">
+      <div class="bk-staged-file flex-grow-1">
+        ${renderFileBadgeOrLink(c, filename)}
+        <input type="hidden" name="${esc(inputName)}" value="${esc(filename)}">
+      </div>
+      <button class="btn btn-link btn-sm text-danger" type="button" data-remove-row>Xóa</button>
+    </div>`;
 
   const courseHead = () => {
     const c = cur();
@@ -1287,50 +1375,105 @@
 
     'admin/users': {
       nav: 'users',
-      render: () =>
-        head('Người dùng', 'Quản lý Quản trị viên, Giảng viên và Sinh viên', btn('Tạo người dùng', 'primary', 'user-create.html')) +
-        card(
-          `<div class="filter-bar">
-            <input data-filter-q="#tbl-admin-users" placeholder="Tìm tài khoản, họ tên, email, mã số...">
-            <select data-filter-attr="role" data-filter-target="#tbl-admin-users"><option value="">Tất cả vai trò</option><option value="Quản trị viên">Quản trị viên</option><option value="Giảng viên">Giảng viên</option><option value="Sinh viên">Sinh viên</option></select>
-            <select data-filter-attr="status" data-filter-target="#tbl-admin-users"><option value="">Mọi trạng thái</option><option value="Active">Active</option><option value="Inactive">Inactive</option></select>
-          </div>` +
-            table(
-              ['Tài khoản', 'Họ và tên đệm', 'Tên', 'Email', 'Vai trò', 'Mã số', 'SĐT', 'Trạng thái', 'Thao tác'],
-              DB.users.map((u) => {
-                const emailText = u.email || `${u.account}@hcmut.edu.vn`;
-                const roleDisplay = u.role === 'Quản trị viên'
-                  ? (u.managerAdminCode ? `${esc(u.role)} <span class="muted">(Cấp trên: ${code(u.managerAdminCode)})</span>` : `${esc(u.role)} <span class="muted">(Gốc)</span>`)
-                  : esc(u.role);
-                return {
-                  attrs: ` data-role="${esc(u.role)}" data-status="${esc(u.status)}" data-search="${esc(`${u.account} ${u.ho} ${u.ten} ${u.code} ${emailText} ${u.managerAdminCode || ''}`.toLowerCase())}"`,
-                  cells: [
-                    code(u.account), esc(u.ho), esc(u.ten), esc(emailText), roleDisplay, code(u.code),
-                    (u.phones || []).map(esc).join('<br>'), sbadge(u.status),
-                    btn('Sửa', 'sm', 'user-edit.html?u=' + encodeURIComponent(u.account)) +
+      render: () => {
+        const actorIsTopAdmin = isTopAdminUser(CTX.session);
+        const subtitle = actorIsTopAdmin
+          ? 'Quản lý Quản trị viên đồng cấp, Giảng viên và Sinh viên (bạn là QTV cấp cao nhất)'
+          : 'Quản lý Giảng viên và Sinh viên (chỉ QTV cấp cao nhất có quyền quản lý các QTV khác)';
+        return (
+          head('Người dùng', subtitle, btn('Tạo người dùng', 'primary', 'user-create.html')) +
+          '<div id="users-error" class="alert alert-danger hidden" role="alert"></div>' +
+          card(
+            `<div class="filter-bar">
+              <input data-filter-q="#tbl-admin-users" placeholder="Tìm tài khoản, họ tên, email, mã số...">
+              <select data-filter-attr="role" data-filter-target="#tbl-admin-users"><option value="">Tất cả vai trò</option><option value="Quản trị viên">Quản trị viên</option><option value="Giảng viên">Giảng viên</option><option value="Sinh viên">Sinh viên</option></select>
+              <select data-filter-attr="status" data-filter-target="#tbl-admin-users"><option value="">Mọi trạng thái</option><option value="Active">Active</option><option value="Inactive">Inactive</option></select>
+            </div>` +
+              table(
+                ['Tài khoản', 'Họ và tên đệm', 'Tên', 'Email', 'Vai trò', 'Mã số', 'SĐT', 'Trạng thái', 'Thao tác'],
+                DB.users.map((u) => {
+                  const emailText = u.email || `${u.account}@hcmut.edu.vn`;
+                  const isAdminRow = u.role === 'Quản trị viên' || u.roleKey === 'admin';
+                  const isSelf = u.account === CTX.session.account;
+                  const targetIsTop = isTopAdminUser(u);
+                  const roleDisplay = isAdminRow
+                    ? (targetIsTop
+                        ? `${esc(u.role)} <span class="badge bg-primary ms-1">Cấp cao nhất</span>`
+                        : `${esc(u.role)} <span class="muted">(Đồng cấp · QL: ${code(u.managerAdminCode)})</span>`)
+                    : esc(u.role);
+                  let actionCell = '';
+                  if (isSelf) {
+                    actionCell = `${btn('Sửa', 'sm', 'user-edit.html?u=' + encodeURIComponent(u.account))} <span class="muted">(Đang dùng)</span>`;
+                  } else if (isAdminRow) {
+                    actionCell = actorIsTopAdmin && !targetIsTop
+                      ? btn('Sửa', 'sm', 'user-edit.html?u=' + encodeURIComponent(u.account)) +
+                        ' ' +
+                        `<button class="btn btn-link btn-sm px-1" type="button" data-toggle-user="${esc(u.account)}">${u.status === 'Active' ? 'Khóa' : 'Mở khóa'}</button> ` +
+                        `<button class="btn btn-link btn-sm px-1 text-danger" type="button" data-delete-user="${esc(u.account)}">Xóa</button>`
+                      : `<span class="muted">${targetIsTop ? 'QTV cấp cao nhất' : 'Đồng cấp (chỉ xem)'}</span>`;
+                  } else {
+                    actionCell =
+                      btn('Sửa', 'sm', 'user-edit.html?u=' + encodeURIComponent(u.account)) +
                       ' ' +
-                      (u.account !== CTX.session.account
-                        ? `<button class="btn btn-link btn-sm px-1" type="button" data-toggle-user="${esc(u.account)}">${u.status === 'Active' ? 'Khóa' : 'Mở khóa'}</button> ` +
-                          `<button class="btn btn-link btn-sm px-1 text-danger" type="button" data-delete-user="${esc(u.account)}">Xóa</button>`
-                        : '<span class="muted">(Đang dùng)</span>'),
-                  ],
-                };
-              }),
-              { id: 'tbl-admin-users', empty: 'Không có người dùng nào.' }
-            )
-        ),
+                      `<button class="btn btn-link btn-sm px-1" type="button" data-toggle-user="${esc(u.account)}">${u.status === 'Active' ? 'Khóa' : 'Mở khóa'}</button> ` +
+                      `<button class="btn btn-link btn-sm px-1 text-danger" type="button" data-delete-user="${esc(u.account)}">Xóa</button>`;
+                  }
+                  return {
+                    attrs: ` data-role="${esc(u.role)}" data-status="${esc(u.status)}" data-search="${esc(`${u.account} ${u.ho} ${u.ten} ${u.code} ${emailText} ${u.managerAdminCode || ''}`.toLowerCase())}"`,
+                    cells: [
+                      code(u.account), esc(u.ho), esc(u.ten), esc(emailText), roleDisplay, code(u.code),
+                      (u.phones || []).map(esc).join('<br>'), sbadge(u.status), actionCell,
+                    ],
+                  };
+                }),
+                { id: 'tbl-admin-users', empty: 'Không có người dùng nào.' }
+              )
+          ) +
+          `<div id="modal-replace-lecturer" class="bk-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-replace-title">
+            <div class="bk-modal-card">
+              <div class="bk-modal-head">
+                <h2 id="modal-replace-title" class="h4 mb-0">Chọn giảng viên thay thế trước khi xóa</h2>
+                <button type="button" class="btn btn-link btn-sm p-0" data-close-modal>Đóng ✕</button>
+              </div>
+              <div class="bk-modal-body">
+                <p id="replace-lecturer-summary" class="mb-3"></p>
+                <div id="replace-lecturer-error" class="alert alert-danger hidden" role="alert"></div>
+                <form id="form-replace-lecturer">
+                  <input type="hidden" name="account" value="">
+                  <div class="mb-3">
+                    <label for="replace-lecturer-select" class="form-label fw-medium">Giảng viên thay thế (đang hoạt động)</label>
+                    <select id="replace-lecturer-select" name="replacementLecturerCode" class="form-select" required></select>
+                    <div class="form-text">Toàn bộ lớp học phần, thông báo, học liệu, diễn đàn, bài tập và bài viết của giảng viên cũ sẽ được chuyển sang giảng viên này.</div>
+                  </div>
+                  <div class="d-flex justify-content-end gap-2">
+                    <button type="button" class="btn btn-secondary" data-close-modal>Hủy</button>
+                    <button type="submit" class="btn btn-danger">Xác nhận thay thế &amp; Xóa</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>`
+        );
+      },
     },
 
     'admin/user-create': {
       nav: 'user-create',
       render: () => {
-        const admins = adminsList();
+        const actorIsTopAdmin = isTopAdminUser(CTX.session);
+        const topAdmin = getTopAdmin() || (actorIsTopAdmin ? CTX.session : null);
+        const topLabel = topAdmin ? `${topAdmin.code} - ${fullName(topAdmin) || topAdmin.name || topAdmin.account}` : '';
         return (
           head('Tạo người dùng', '', '', [['Người dùng', 'users.html']]) +
+          '<div id="user-form-error" class="alert alert-danger hidden" role="alert"></div>' +
           card(
             `<form id="form-user-create">
               <div class="form-grid">
-                ${field('Vai trò', '<select name="role" data-switch><option value="student">Sinh viên</option><option value="lecturer">Giảng viên</option><option value="admin">Quản trị viên</option></select>')}
+                ${field(
+                  'Vai trò',
+                  `<select name="role" data-switch><option value="student">Sinh viên</option><option value="lecturer">Giảng viên</option>${actorIsTopAdmin ? '<option value="admin">Quản trị viên</option>' : ''}</select>`,
+                  actorIsTopAdmin ? '' : 'Chỉ quản trị viên cấp cao nhất mới có quyền tạo thêm quản trị viên.'
+                )}
                 ${field('Trạng thái', '<select name="status"><option value="Active">Active</option><option value="Inactive">Inactive</option></select>')}
                 ${field('Họ và tên đệm', '<input name="ho" required placeholder="VD: Nguyễn Minh">')}
                 ${field('Tên', '<input name="ten" required placeholder="VD: Khôi">')}
@@ -1339,10 +1482,16 @@
                 ${field('Mật khẩu', '<input type="password" name="password" required pattern="[!-~]{8,200}" placeholder="Từ 8 đến 200 ký tự ASCII">')}
                 <div data-for="student">${field('MSSV', '<input name="mssv" pattern="[0-9]{6}" placeholder="6 chữ số (VD: 250999)" required>')}</div>
                 <div data-for="lecturer" class="hidden">${field('Mã giảng viên', '<input name="teacherCode" pattern="[0-9]{6}" placeholder="6 chữ số (VD: 230001)" required>')}</div>
-                <div data-for="admin" class="hidden">
-                  ${field('Mã cán bộ', '<input name="adminCode" pattern="[0-9]{5}" placeholder="5 chữ số (VD: 00007)" required>')}
-                  ${field('QTV cấp trên (tùy chọn)', `<select name="managerAdminCode"><option value="">-- Không chọn --</option>${admins.map((a) => `<option value="${esc(a.code)}">${esc(a.code)} - ${esc(fullName(a))}</option>`).join('')}</select>`)}
-                </div>
+                ${actorIsTopAdmin
+                  ? `<div data-for="admin" class="hidden">
+                      ${field('Mã cán bộ', '<input name="adminCode" pattern="[0-9]{5}" placeholder="5 chữ số (VD: 00007)" required>')}
+                      ${field(
+                        'QTV quản lý (cấp cao nhất)',
+                        `<input value="${esc(topLabel)}" disabled><input type="hidden" name="managerAdminCode" value="${esc(topAdmin?.code || '')}">`,
+                        'Hệ thống chỉ gồm 2 phân tầng: mọi QTV mới đều đồng cấp và trực thuộc QTV cấp cao nhất.'
+                      )}
+                    </div>`
+                  : ''}
                 <div class="full">${field(
                   'Số điện thoại',
                   '<div id="phone-list"><div class="phone-row"><input name="phone[]" pattern="(\\+84|0)[0-9]{9}" placeholder="VD: +84901234567" required></div></div><button class="btn btn-secondary btn-sm mt-1" type="button" data-add-phone="#phone-list">+ Thêm số điện thoại</button>'
@@ -1362,8 +1511,22 @@
         if (!u) return head('Chỉnh sửa người dùng', '', '', [['Người dùng', 'users.html']]) + card('<p class="empty-state">Không tìm thấy người dùng.</p>');
         const codeLabel = u.role === 'Sinh viên' ? 'MSSV' : u.role === 'Giảng viên' ? 'Mã giảng viên' : 'Mã cán bộ';
         const isSelf = u.account === CTX.session.account;
-        const admins = adminsList().filter((a) => a.code !== u.code);
+        const targetIsAdmin = u.role === 'Quản trị viên' || u.roleKey === 'admin';
+        const actorIsTopAdmin = isTopAdminUser(CTX.session);
+        if (targetIsAdmin && !isSelf && (!actorIsTopAdmin || isTopAdminUser(u))) {
+          return (
+            head(`Chỉnh sửa người dùng ${u.account}`, meta([['Tên tài khoản', code(u.account)], ['Vai trò', esc(u.role)]]), '', [['Người dùng', 'users.html']]) +
+            card(
+              '<div class="alert alert-warning mb-3" role="alert">Bạn không có quyền chỉnh sửa tài khoản quản trị viên này. Chỉ quản trị viên cấp cao nhất mới có quyền quản lý các quản trị viên đồng cấp khác.</div>' +
+              btn('Quay lại danh sách người dùng', 'primary', 'users.html')
+            )
+          );
+        }
+        const topAdmin = getTopAdmin();
         const curManager = u.managerAdminCode || '';
+        const tierDisplay = isTopAdminUser(u)
+          ? 'Quản trị viên cấp cao nhất (quản lý tất cả QTV đồng cấp)'
+          : `Quản trị viên đồng cấp — trực thuộc ${curManager}${topAdmin && topAdmin.code === curManager ? ` (${fullName(topAdmin)})` : ''}`;
         const phonesHtml = ((u.phones || []).length ? u.phones : [''])
           .map(
             (p, idx) =>
@@ -1372,6 +1535,7 @@
           .join('');
         return (
           head(`Chỉnh sửa người dùng ${u.account}`, meta([['Tên tài khoản', code(u.account)], ['Vai trò', esc(u.role)]]), '', [['Người dùng', 'users.html']]) +
+          '<div id="user-form-error" class="alert alert-danger hidden" role="alert"></div>' +
           card(
             `<form id="form-user-edit" data-account="${esc(u.account)}">
               ${field(codeLabel, `<input value="${esc(u.code)}" disabled>`)}
@@ -1379,8 +1543,8 @@
               ${field('Tên', `<input name="ten" required value="${esc(u.ten)}">`)}
               ${field('Email', `<input value="${esc(u.email || `${u.account}@hcmut.edu.vn`)}" disabled>`)}
               ${field('Trạng thái', `<select name="status"${isSelf ? ' disabled' : ''}><option value="Active"${u.status === 'Active' ? ' selected' : ''}>Active</option><option value="Inactive"${u.status === 'Inactive' ? ' selected' : ''}>Inactive</option></select>`, isSelf ? 'Không thể tự khóa tài khoản đang đăng nhập' : '')}
-              ${u.role === 'Quản trị viên'
-                ? field('QTV cấp trên', `<select name="managerAdminCode"><option value="">-- Không có --</option>${admins.map((a) => `<option value="${esc(a.code)}"${curManager === a.code ? ' selected' : ''}>${esc(a.code)} - ${esc(fullName(a))}</option>`).join('')}</select>`)
+              ${targetIsAdmin
+                ? field('Phân tầng quản trị', `<input value="${esc(tierDisplay)}" disabled>`, 'Cấu trúc cố định 2 phân tầng: duy nhất 1 QTV cấp cao nhất quản lý các QTV đồng cấp.')
                 : ''}
               ${field('Số điện thoại', `<div id="phone-list">${phonesHtml}</div><button class="btn btn-secondary btn-sm mt-1" type="button" data-add-phone="#phone-list">+ Thêm số điện thoại</button>`)}
               ${field('Mật khẩu mới', '<input type="password" name="password" pattern="[!-~]{8,200}" placeholder="Để trống nếu không đổi">')}
@@ -2440,6 +2604,7 @@
     'lecturer/forum': { nav: 'courses', courseScoped: true, render: forumPage },
     'lecturer/forum-post': { nav: 'courses', courseScoped: true, render: forumPostPage },
     'lecturer/forum-post-edit': { nav: 'courses', courseScoped: true, render: forumPostEditPage },
+    'lecturer/profile': { nav: 'profile', render: () => '' },
   };
 
   /* ---------- 7. Mount, Route Guard & Layout BK-LMS ---------- */
@@ -2449,10 +2614,20 @@
     return window.LMS_API.request(path, options);
   };
   function renderLiveLogin() {
+    if (liveSession) {
+      return `<div class="login-shell"><div class="login-box">
+        <div class="login-logo-wrap">${brandImg('login-logo-img', 'BK-LMS')}</div>
+        <h1 class="mb-3">BK-LMS</h1>
+        <p class="mb-3">Bạn đang đăng nhập với tài khoản <strong>${esc(liveSession.name)}</strong>.</p>
+        <div class="d-flex gap-2">
+          <a class="btn btn-primary flex-grow-1" href="${CTX.root}${ROLES[liveSession.role].home}">Vào trang chủ</a>
+          <button type="button" class="btn btn-secondary" data-logout>Đăng xuất</button>
+        </div>
+      </div></div>`;
+    }
     return `<div class="login-shell"><div class="login-box">
       <div class="login-logo-wrap">${brandImg('login-logo-img', 'BK-LMS')}</div>
       <h1 class="mb-3">Đăng nhập BK-LMS</h1>
-      ${liveSession ? `<p>Đang đăng nhập: <strong>${esc(liveSession.name)}</strong>. <a href="${CTX.root}${ROLES[liveSession.role].home}">Vào trang chủ</a></p><button type="button" class="btn btn-secondary mb-3" data-logout>Đăng xuất</button>` : ''}
       <div id="login-error" class="alert alert-danger hidden" role="alert"></div>
       <form data-login data-next="${esc(qp('next'))}">
         <label for="login-user" class="form-label">Tên tài khoản / Email / Mã số</label>
@@ -2469,38 +2644,52 @@
   }
   function renderLiveProfile() {
     const u = liveSession.user;
+    const isLect = CTX.role === 'lecturer' || u.roleKey === 'lecturer';
     const phoneRows = (u.phones.length ? u.phones : ['']).map((p, i) =>
-      `<div class="phone-row"><input name="phone[]" value="${esc(p)}" pattern="(\\+84|0)[0-9]{9}" placeholder="+84901234567">${i ? '<button type="button" class="btn btn-link" data-remove-phone>Xóa</button>' : ''}</div>`).join('');
-    const gpaInfo = liveData.gpa;
-    let gpaCardHtml;
-    if (gpaInfo) {
-      const clsRows = (gpaInfo.classes || []).map((c) => {
+      `<div class="phone-row"><input name="phone[]" value="${esc(p)}" pattern="(\\+84|0)[0-9]{9}" placeholder="+84901234567">${i ? '<button type="button" class="btn btn-link btn-sm text-danger" data-remove-phone>Xóa</button>' : ''}</div>`).join('');
+    let secondaryCardHtml = '';
+    if (isLect) {
+      const clsRows = (liveData.classes || []).map((c) => {
         const cc = classKey(c.subject, c.term, c.name);
-        return `<a class="fw-medium" href="${withClass('grades.html', cc)}">${esc(c.subjectName || c.subject)} (${esc(c.subject)} · HK${esc(c.term)} · ${esc(c.name)})</a> <span class="muted">· ${sbadge(c.status)} · Điểm TB: <strong>${fmt(c.average)}</strong></span>`;
+        return `<a class="fw-medium" href="${withClass('course.html', cc)}">${esc(c.subjectName || c.subject)} (${esc(c.subject)} · HK${esc(c.term)} · ${esc(c.name)})</a> <span class="muted">· ${sbadge(c.status)} · Sĩ số: <strong>${c.classCount ?? 0}</strong> SV</span>`;
       });
-      gpaCardHtml = card(
-        `<h2>Kết quả học tập</h2>` +
-        `<div class="kv"><span>GPA tích lũy (${gpaInfo.soLopDaCoDiem}/${gpaInfo.tongSoLopThamGia} lớp đã có điểm)</span><strong>${esc(gpaInfo.gpa)} / 10.00</strong></div>` +
-        `<div class="mt-3">${list(clsRows, 'Chưa tham gia lớp học phần nào.')}</div>`
+      secondaryCardHtml = card(
+        `<h2>Các lớp đang phụ trách (${clsRows.length})</h2>` +
+        list(clsRows, 'Hiện chưa được phân công lớp học phần nào.')
       );
     } else {
-      gpaCardHtml = card('<h2>Kết quả học tập</h2><p class="text-muted mb-0">Chưa có dữ liệu GPA.</p>');
+      const gpaInfo = liveData.gpa;
+      if (gpaInfo) {
+        const clsRows = (gpaInfo.classes || []).map((c) => {
+          const cc = classKey(c.subject, c.term, c.name);
+          return `<a class="fw-medium" href="${withClass('grades.html', cc)}">${esc(c.subjectName || c.subject)} (${esc(c.subject)} · HK${esc(c.term)} · ${esc(c.name)})</a> <span class="muted">· ${sbadge(c.status)} · Điểm TB: <strong>${fmt(c.average)}</strong></span>`;
+        });
+        secondaryCardHtml = card(
+          `<h2>Kết quả học tập</h2>` +
+          `<div class="kv"><span>GPA tích lũy (${gpaInfo.soLopDaCoDiem}/${gpaInfo.tongSoLopThamGia} lớp đã có điểm)</span><strong>${esc(gpaInfo.gpa)} / 10.00</strong></div>` +
+          `<div class="mt-3">${list(clsRows, 'Chưa tham gia lớp học phần nào.')}</div>`
+        );
+      } else {
+        secondaryCardHtml = card('<h2>Kết quả học tập</h2><p class="text-muted mb-0">Chưa có dữ liệu GPA.</p>');
+      }
     }
     return head('Hồ sơ cá nhân') +
+      '<div id="profile-error" class="alert alert-danger hidden" role="alert"></div>' +
       `<div class="profile-hero">
         ${brandImg('profile-avatar-img', u.name || `${u.ho} ${u.ten}`)}
         <div>
           <h2 class="h4 mb-1" style="border:0;padding:0">${esc(u.name || `${u.ho} ${u.ten}`)}</h2>
-          <div class="muted">Tài khoản: ${code(u.account)} · MSSV: ${code(u.code)} · ${esc(u.email)}</div>
+          <div class="muted">Tài khoản: ${code(u.account)} · ${isLect ? 'Mã giảng viên' : 'MSSV'}: ${code(u.code)} · ${esc(u.email)}</div>
         </div>
       </div>` +
       card(`<form id="form-profile"><div class="form-grid">
         ${field('Họ và tên đệm', `<input name="ho" required value="${esc(u.ho)}">`)}
         ${field('Tên', `<input name="ten" required value="${esc(u.ten)}">`)}
+        ${field('Email', `<input value="${esc(u.email)}" disabled>`)}
         ${field('Số điện thoại', `<div id="phone-list">${phoneRows}</div><button type="button" class="btn btn-secondary btn-sm mt-1" data-add-phone="#phone-list">+ Thêm số điện thoại</button>`)}
-        ${field('Mật khẩu mới', '<input type="password" name="password" autocomplete="new-password" pattern="[!-~]{8,200}" placeholder="Để trống nếu không đổi">')}
+        ${field('Mật khẩu mới', '<input type="password" name="password" autocomplete="new-password" pattern="[!-~]{8,200}" placeholder="Để trống nếu không đổi">', 'Từ 8 đến 200 ký tự ASCII không có khoảng trắng')}
         </div><div class="form-actions"><button type="submit" class="btn primary">Lưu thay đổi</button></div></form>`) +
-      gpaCardHtml;
+      secondaryCardHtml;
   }
   function renderLiveClasses() {
     const isLect = CTX.role === 'lecturer';
@@ -2845,12 +3034,16 @@
           <div class="form-grid">
             ${field('Loại bài tập', `<select name="kind" data-switch${it ? ' disabled' : ''}><option value="file"${isQuiz ? '' : ' selected'}>Bài nộp file</option><option value="quiz"${isQuiz ? ' selected' : ''}>Quiz</option></select>`, it ? 'Không thể đổi loại bài tập sau khi đã tạo' : '')}
             <div class="full">${field('Tên bài tập', `<input name="name" required maxlength="255" placeholder="VD: Lab 3 - Tối ưu truy vấn SQL" value="${it ? esc(it.tenBaiTap) : ''}">`)}</div>
-            <div class="full">${field('Mô tả / Đề bài', `<textarea name="desc" rows="4" placeholder="Nhập yêu cầu bài tập hoặc hướng dẫn làm quiz...">${it ? esc(it.moTa || '') : ''}</textarea>`)}</div>
+            <div class="full">${field('Mô tả / Đề bài', `<textarea class="form-control bk-autogrow" name="desc" rows="3" data-autogrow placeholder="Nhập yêu cầu bài tập hoặc hướng dẫn làm quiz...">${it ? esc(it.moTa || '') : ''}</textarea>`)}</div>
             ${field('Trọng số (%)', `<input type="number" name="weight" min="0.01" max="100" step="any" required value="${it ? esc(it.trongSo) : Math.min(20, maxAllowedW || 20)}">`, `Tổng trọng số các bài khác: ${otherW}% · Còn lại tối đa: ${maxAllowedW}%`)}
             ${field('Thời gian đăng', `<input type="datetime-local" name="posted" required value="${it ? fmtDtInput(it.thoiGianDang) : defaultPosted}">`)}
             ${field('Hạn nộp', `<input type="datetime-local" name="deadline" required value="${it ? fmtDtInput(it.hanNop) : ''}">`, 'Phải diễn ra sau thời gian đăng')}
-            <div class="full">${field('Tệp đính kèm', multiTextRows('att-list', 'attachment[]', it ? it.tepDinhKem : [], 'VD: Lab3_Spec.pdf', false), 'Có thể đính kèm nhiều tệp hướng dẫn hoặc biểu mẫu')}</div>
-            <div class="full">${field('Chọn thêm tệp từ máy (tùy chọn)', '<input type="file" name="file" multiple>', 'Tên tệp đã chọn sẽ được thêm vào danh sách đính kèm')}</div>
+            <div class="full">${field(
+              'Tệp đính kèm',
+              `<div id="att-list">${(it?.tepDinhKem || []).map((f) => renderAttachmentChipRow(c, 'attachment[]', f)).join('')}</div>` +
+                '<input type="file" name="file" multiple data-file-stage="#att-list" data-stage-name="attachment[]">',
+              'Chọn tệp từ máy (tối đa 5 MB/tệp). Các tệp đã chọn sẽ hiển thị ngay bên trên và có thể xóa trước khi lưu.'
+            )}</div>
           </div>
           <div data-for="file" class="${isQuiz ? 'hidden' : ''}"><p class="muted">Sinh viên nộp tệp hoặc liên kết bài làm trực tuyến.</p></div>
           <div data-for="quiz" class="${isQuiz ? '' : 'hidden'}">
@@ -3139,8 +3332,26 @@
       `<section class="card${done || !isActive ? ' hidden' : ''}" id="submit-form-card"><div class="card-body">
         <h2>${done ? 'Cập nhật bài nộp' : 'Nộp bài tập'}</h2>
         <form id="form-file-submit" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-item="${esc(a.maBaiTap)}">
-          ${field('Nội dung / liên kết bài nộp', multiTextRows('sub-content-list', 'subContent[]', sub.contents, 'VD: BaoCao_BTL2.pdf hoặc liên kết bài nộp', false))}
-          ${field('Chọn tệp từ máy (tùy chọn)', '<input type="file" name="file" multiple>', 'Tên tệp đã chọn sẽ được thêm vào danh sách bài nộp')}
+          ${(() => {
+            const existingFiles = (sub.contents || []).filter((x) => isUploadedFileName(x));
+            const existingLinks = (sub.contents || []).filter((x) => !isUploadedFileName(x));
+            const filesHtml = existingFiles.map((f) => renderAttachmentChipRow(c, 'subFile[]', f)).join('');
+            const linksHtml = existingLinks
+              .map((l) => renderContentEditorRow(c, 'subLink[]', l, 'VD: https://github.com/... hoặc ghi chú bài nộp', { reorderable: false }))
+              .join('');
+            return (
+              field(
+                'Tệp bài nộp',
+                `<div id="sub-file-list" class="mb-2">${filesHtml}</div>` +
+                  '<input type="file" name="file" multiple data-file-stage="#sub-file-list" data-stage-name="subFile[]">',
+              ) +
+              field(
+                'Liên kết / Ghi chú (tùy chọn)',
+                `<div id="sub-link-list">${linksHtml}</div>` +
+                  '<button class="btn btn-secondary btn-sm mt-1" type="button" data-add-content-row="#sub-link-list" data-row-name="subLink[]" data-row-ph="VD: https://github.com/... hoặc ghi chú bài nộp">+ Thêm liên kết / ghi chú</button>',
+              )
+            );
+          })()}
           <p class="muted">Lưu ý: nộp sau hạn nộp (${esc(a.hanNop)}) sẽ ghi nhận trạng thái "Nộp trễ".</p>
           <div class="form-actions">
             ${done ? '<button class="btn" type="button" data-hide="#submit-form-card">Hủy</button>' : ''}
@@ -3382,7 +3593,7 @@
                     ${actIcon('announce')}
                     <div class="bk-act-main">
                       <a class="bk-act-name" href="${withClass(isLect ? 'materials.html' : 'announcements.html', c.code)}">${esc(a.title)}</a>
-                      <div class="bk-act-sub">${(a.contents || []).map(esc).join(' · ')}</div>
+                      <div class="bk-act-sub">${(a.contents || []).map((line) => renderFileBadgeOrLink(c, line)).join(' · ')}</div>
                     </div>
                     ${isLect ? btn('Sửa', 'sm', withClass(`material-form.html?mode=edit&type=announcement&id=${encodeURIComponent(a.code)}`, c.code)) : ''}
                   </div>`
@@ -3401,7 +3612,7 @@
                     ${actIcon('material')}
                     <div class="bk-act-main">
                       <a class="bk-act-name" href="${withClass('materials.html', c.code)}">${esc(m.title)}</a>
-                      <div class="bk-act-sub">${(m.contents || []).map(esc).join(' · ')}</div>
+                      <div class="bk-act-sub">${(m.contents || []).map((line) => renderFileBadgeOrLink(c, line)).join(' · ')}</div>
                     </div>
                     ${isLect ? btn('Sửa', 'sm', withClass(`material-form.html?mode=edit&type=material&id=${encodeURIComponent(m.code)}`, c.code)) : ''}
                   </div>`
@@ -3568,7 +3779,7 @@
                   (a) => `<div class="post">
                     <strong>${esc(a.title)}</strong>
                     <div class="muted">Đăng bởi ${esc(a.teacherName || a.teacherCode || '—')}</div>
-                    ${(a.contents || []).map((line) => `<p class="mb-1 mt-1" style="white-space:pre-wrap">${esc(line)}</p>`).join('')}
+                    ${(a.contents || []).map((line) => `<div class="mb-1 mt-1" style="white-space:pre-wrap">${renderFileBadgeOrLink(c, line)}</div>`).join('')}
                   </div>`
                 )
                 .join('')
@@ -3614,10 +3825,10 @@
       card(
         `<h2>Thông báo (${anns.length})</h2>` +
           table(
-            ['Tiêu đề', 'Nội dung', 'Giảng viên đăng', 'Thao tác'],
+            ['Tiêu đề', 'Nội dung / Tệp', 'Giảng viên đăng', 'Thao tác'],
             anns.map((a) => [
               `<strong>${esc(a.title)}</strong>`,
-              (a.contents || []).map(esc).join('<br>') || '—',
+              (a.contents || []).map((line) => renderFileBadgeOrLink(c, line)).join('<br>') || '—',
               esc(a.teacherName || a.teacherCode || '—'),
               `<div class="table-actions">${
                 btn('Sửa', 'sm', withClass(`material-form.html?mode=edit&type=announcement&id=${encodeURIComponent(a.code)}`, c.code)) +
@@ -3654,8 +3865,14 @@
         `<form id="form-material" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-edit-id="${existing ? esc(existing.code) : ''}" data-edit-type="${existing ? esc(kind) : ''}"><div class="form-grid">
           ${field('Loại', `<select name="type"${existing ? ' disabled' : ''}><option value="material"${!isAnn ? ' selected' : ''}>Học liệu</option><option value="announcement"${isAnn ? ' selected' : ''}>Thông báo</option></select>`)}
           <div class="full">${field('Tiêu đề', `<input name="title" required value="${existing ? esc(existing.title) : ''}" placeholder="Nhập tiêu đề học liệu hoặc thông báo">`)}</div>
-          <div class="full">${field('Nội dung', multiTextRows('mat-content-list', 'content[]', existing ? existing.contents : [''], 'Nhập nội dung, đường dẫn hoặc tên tệp...', true), 'Có thể thêm nhiều dòng nội dung hoặc nhiều tệp')}</div>
-          <div class="full">${field('Chọn thêm tệp từ máy (tùy chọn)', '<input type="file" name="file" multiple>')}</div>
+          <div class="full">${field(
+            'Nội dung',
+            `<div id="mat-content-list" data-reorder-list>${(existing && existing.contents.length ? existing.contents : [''])
+              .map((line) => renderContentEditorRow(c, 'content[]', line, 'Nhập nội dung hoặc đường dẫn (tối đa 500 ký tự)...', { reorderable: true, maxlength: 500 }))
+              .join('')}</div>` +
+              '<button class="btn btn-secondary btn-sm mt-1" type="button" data-add-content-row="#mat-content-list" data-row-name="content[]" data-row-ph="Nhập nội dung hoặc đường dẫn (tối đa 500 ký tự)..." data-row-reorder="1">+ Thêm mục</button>',
+          )}</div>
+          <div class="full">${field('Chọn thêm tệp từ máy (tùy chọn)', '<input type="file" name="file" multiple data-file-stage="#mat-content-list" data-stage-name="content[]" data-stage-reorder="1">')}</div>
         </div>
         <div class="form-actions"><a class="btn" href="${withClass('materials.html', c.code)}">Hủy</a><button class="btn primary" type="submit">${existing ? 'Lưu thay đổi' : 'Đăng'}</button></div>
         </form>`
@@ -3764,6 +3981,18 @@
     );
   }
 
+  function postSnippet(p, maxLen = 52) {
+    const clean = String(p?.content || p?.noiDung || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return String(p?.title || '').slice(0, maxLen);
+    return clean.length > maxLen ? `${clean.slice(0, maxLen - 1).trimEnd()}…` : clean;
+  }
+
+  function shortPostTime(raw) {
+    const s = String(raw || '').trim();
+    const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/.exec(s);
+    return m ? `${m[1]} ${m[2]}` : s;
+  }
+
   function renderLiveForumPost() {
     const c = cur();
     const data = liveData.forumPostData;
@@ -3789,9 +4018,69 @@
       isLect || (p.authorAccount && p.authorAccount === ownAcc)
         ? ` · <button class="btn btn-link btn-sm px-0 text-danger" type="button" data-delete-post="${esc(p.code)}" data-forum="${esc(p.forum)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}"${afterHref ? ` data-after="${esc(afterHref)}"` : ''}>Xóa</button>`
         : '';
+    const replyBtn = (p, label = 'Phản hồi') =>
+      `<button class="btn btn-link btn-sm px-0" type="button" data-reply-to="${esc(p.code)}" data-reply-author="${esc(p.authorName || p.authorCode || '')}" data-reply-title="${esc(p.title)}" data-reply-snippet="${esc(postSnippet(p, 58))}">${label}</button>`;
 
-    const replyTargets = [root, ...replies];
-    const postByCode = new Map(replyTargets.map((item) => [item.code, item]));
+    // Dựng cây phản hồi cha-con chuẩn (mỗi nhánh gom trọn bên dưới bài cha của nó)
+    const postByCode = new Map([[root.code, root]]);
+    replies.forEach((r) => postByCode.set(r.code, r));
+
+    const childrenMap = new Map();
+    replies.forEach((r) => {
+      const parentId = r.parentCode && postByCode.has(r.parentCode) ? r.parentCode : root.code;
+      if (!childrenMap.has(parentId)) childrenMap.set(parentId, []);
+      childrenMap.get(parentId).push(r);
+    });
+    const cmpPosts = (a, b) =>
+      String(a.time || '').localeCompare(String(b.time || '')) || String(a.code || '').localeCompare(String(b.code || ''));
+    childrenMap.forEach((kids) => kids.sort(cmpPosts));
+
+    const visitedTree = new Set([root.code]);
+    const flatTreeOptions = [{ node: root, depth: 0 }];
+    function collectOptions(parentId, depth) {
+      for (const child of childrenMap.get(parentId) || []) {
+        if (visitedTree.has(child.code)) continue;
+        visitedTree.add(child.code);
+        flatTreeOptions.push({ node: child, depth });
+        collectOptions(child.code, depth + 1);
+      }
+    }
+    collectOptions(root.code, 1);
+
+    const renderedNodes = new Set([root.code]);
+    function renderReplyNode(node, depth) {
+      if (renderedNodes.has(node.code)) return '';
+      renderedNodes.add(node.code);
+      const parentItem = node.parentCode ? postByCode.get(node.parentCode) : null;
+      const showRef = Boolean(parentItem && parentItem.code !== root.code);
+      const kids = childrenMap.get(node.code) || [];
+      const kidsHtml = kids.length
+        ? `<div class="forum-thread-children${depth >= 4 ? ' is-max-depth' : ''}">${kids.map((k) => renderReplyNode(k, depth + 1)).join('')}</div>`
+        : '';
+      return `<div class="forum-thread-node" data-depth="${depth}" data-post-code="${esc(node.code)}" data-parent-code="${esc(node.parentCode || root.code)}">
+        <div class="forum-thread-card" id="post-${esc(node.code)}">
+          <div class="d-flex align-items-start gap-2">
+            ${brandImg('profile-avatar-img xs', formatPostAuthor(node))}
+            <div class="flex-grow-1 min-w-0">
+              <div class="d-flex flex-wrap align-items-center gap-1">
+                <strong>${esc(node.title)}</strong>
+                ${showRef
+                  ? `<a class="bk-reply-ref" href="#post-${esc(parentItem.code)}" data-jump-post="${esc(parentItem.code)}" title="Nhấn để xem bài viết được phản hồi">↳ Phản hồi ${esc(parentItem.authorName || parentItem.authorCode || '')}${parentItem.time ? ` (${esc(shortPostTime(parentItem.time))})` : ''}: “${esc(postSnippet(parentItem, 40))}”</a>`
+                  : ''}
+              </div>
+              <div class="muted">${esc(formatPostAuthor(node))} đăng lúc ${esc(node.time || '—')} · ${replyBtn(node)}${editLink(node)}${delLink(node)}</div>
+              <p class="mb-0 mt-1" style="white-space:pre-wrap">${esc(node.content)}</p>
+            </div>
+          </div>
+        </div>
+        ${kidsHtml}
+      </div>`;
+    }
+
+    const topReplies = childrenMap.get(root.code) || [];
+    const repliesTreeHtml = topReplies.length
+      ? `<div class="forum-thread-tree">${topReplies.map((r) => renderReplyNode(r, 1)).join('')}</div>`
+      : '<p class="text-muted mb-0">Chưa có phản hồi nào.</p>';
 
     return (
       head(
@@ -3811,42 +4100,40 @@
       ) +
       '<div id="forum-error" class="alert alert-danger hidden" role="alert"></div>' +
       card(
-        `<div class="d-flex align-items-center gap-2 mb-2 pb-2 border-bottom">
-          ${brandImg('profile-avatar-img xs', formatPostAuthor(root))}
-          <div><strong>${esc(formatPostAuthor(root))}</strong><div class="muted" style="font-size:.78rem">Đăng lúc ${esc(root.time || '—')}</div></div>
-        </div>
-        <p class="mb-0" style="white-space:pre-wrap">${esc(root.content)}</p>`
+        `<div class="forum-root-post" id="post-${esc(root.code)}">
+          <div class="d-flex align-items-center justify-content-between gap-2 mb-2 pb-2 border-bottom">
+            <div class="d-flex align-items-center gap-2">
+              ${brandImg('profile-avatar-img xs', formatPostAuthor(root))}
+              <div><strong>${esc(formatPostAuthor(root))}</strong><div class="muted" style="font-size:.78rem">Đăng lúc ${esc(root.time || '—')}</div></div>
+            </div>
+            ${replyBtn(root, 'Phản hồi bài gốc')}
+          </div>
+          <p class="mb-0" style="white-space:pre-wrap">${esc(root.content)}</p>
+        </div>`
       ) +
-      card(
-        `<h2>Bài phản hồi (${replies.length})</h2>` +
-          (replies.length
-            ? replies
-                .map((r) => {
-                  const parentItem = r.parentCode ? postByCode.get(r.parentCode) : null;
-                  const parentLabel = parentItem ? (parentItem.authorName || parentItem.title) : '';
-                  return `<div class="post"${r.parentCode && r.parentCode !== root.code ? ' style="margin-left:1.5rem;border-left:3px solid var(--bk-teal);padding-left:.75rem"' : ''}>
-                      <div class="d-flex align-items-start gap-2">
-                        ${brandImg('profile-avatar-img xs', formatPostAuthor(r))}
-                        <div class="flex-grow-1">
-                          <strong>${esc(r.title)}</strong>
-                          ${r.parentCode && r.parentCode !== root.code && parentLabel ? `<span class="badge bg-light text-dark ms-1">↳ Phản hồi ${esc(parentLabel)}</span>` : ''}
-                          <div class="muted">${esc(formatPostAuthor(r))} đăng lúc ${esc(r.time || '—')}${editLink(r)}${delLink(r)}</div>
-                          <p class="mb-0 mt-1" style="white-space:pre-wrap">${esc(r.content)}</p>
-                        </div>
-                      </div>
-                    </div>`;
-                })
-                .join('')
-            : '<p class="text-muted mb-0">Chưa có phản hồi nào.</p>')
-      ) +
+      card(`<h2>Bài phản hồi (${replies.length})</h2>${repliesTreeHtml}`) +
       card(
         `<h2>Gửi bài phản hồi</h2>
-        <form id="form-reply" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-forum="${esc(root.forum)}" data-parent="${esc(root.code)}">
-          ${replyTargets.length > 1
-            ? field('Phản hồi cho bài viết', `<select name="parentCode">${replyTargets.map((t) => `<option value="${esc(t.code)}"${t.code === root.code ? ' selected' : ''}>${esc(t.title)} — ${esc(t.authorName || t.authorCode || '')}</option>`).join('')}</select>`)
+        <div id="reply-target-banner" class="bk-reply-banner hidden">
+          <span id="reply-target-text"></span>
+          <button type="button" class="btn btn-link btn-sm p-0 ms-2" data-reply-reset>Quay lại phản hồi bài gốc</button>
+        </div>
+        <form id="form-reply" data-class="${esc(c.code)}" data-subject="${esc(c.subject)}" data-term="${esc(c.term)}" data-name="${esc(c.name)}" data-forum="${esc(root.forum)}" data-parent="${esc(root.code)}" data-root-title="${esc(root.title)}">
+          ${flatTreeOptions.length > 1
+            ? field(
+                'Phản hồi cho bài viết',
+                `<select name="parentCode">${flatTreeOptions
+                  .map(({ node, depth }) => {
+                    const label = depth === 0
+                      ? `[Bài gốc] ${node.title} — ${node.authorName || node.authorCode || ''}`
+                      : `${'— '.repeat(Math.min(depth, 4))}↳ ${node.authorName || node.authorCode || ''} (${shortPostTime(node.time)}): "${postSnippet(node, 40)}"`;
+                    return `<option value="${esc(node.code)}" data-author="${esc(node.authorName || node.authorCode || '')}" data-title="${esc(node.title)}" data-snippet="${esc(postSnippet(node, 58))}"${node.code === root.code ? ' selected' : ''}>${esc(label)}</option>`;
+                  })
+                  .join('')}</select>`
+              )
             : `<input type="hidden" name="parentCode" value="${esc(root.code)}">`}
           ${field('Tiêu đề bài viết', `<input name="title" required value="Re: ${esc(root.title)}">`)}
-          ${field('Nội dung', '<textarea name="content" rows="3" required placeholder="Nhập nội dung phản hồi..."></textarea>')}
+          ${field('Nội dung', '<textarea class="form-control bk-autogrow" name="content" rows="3" data-autogrow required placeholder="Nhập nội dung phản hồi..."></textarea>')}
           <div class="form-actions"><button class="btn primary" type="submit">Gửi phản hồi</button></div>
         </form>`
       )
@@ -3913,6 +4200,7 @@
   PAGES['lecturer/forum'].render = renderLiveForum;
   PAGES['lecturer/forum-post'].render = renderLiveForumPost;
   PAGES['lecturer/forum-post-edit'].render = renderLiveForumPostEdit;
+  PAGES['lecturer/profile'].render = renderLiveProfile;
   PAGES['admin/dashboard'].render = renderLiveAdminDashboard;
   PAGES['admin/courses'].render = renderLiveAdminCourses;
   PAGES['admin/course-create'].render = renderLiveAdminCourseCreate;
@@ -4008,7 +4296,7 @@
         'admin/dashboard', 'admin/users', 'admin/user-create', 'admin/user-edit', 'admin/subjects', 'admin/subject-create',
         'admin/courses', 'admin/course-create', 'admin/course-edit',
         'student/profile', 'student/courses', 'student/course', 'student/materials', 'student/announcements', 'student/quizzes', 'student/grades', 'student/submit', 'student/submit-success', 'student/quiz-intro', 'student/quiz', 'student/forum', 'student/forum-post', 'student/forum-post-edit',
-        'lecturer/courses', 'lecturer/course', 'lecturer/members', 'lecturer/materials', 'lecturer/material-form', 'lecturer/assignments', 'lecturer/assignment-form', 'lecturer/submissions', 'lecturer/gradebook', 'lecturer/grade-detail', 'lecturer/forum', 'lecturer/forum-post', 'lecturer/forum-post-edit',
+        'lecturer/profile', 'lecturer/courses', 'lecturer/course', 'lecturer/members', 'lecturer/materials', 'lecturer/material-form', 'lecturer/assignments', 'lecturer/assignment-form', 'lecturer/submissions', 'lecturer/gradebook', 'lecturer/grade-detail', 'lecturer/forum', 'lecturer/forum-post', 'lecturer/forum-post-edit',
       ]);
       if (liveSession) {
         try {
@@ -4064,10 +4352,19 @@
             }
           }
         }
-        if (pageKey === 'student/profile') {
+        if (pageKey === 'student/profile' || pageKey === 'lecturer/profile') {
           const me = await apiRequest('/me');
           liveSession = { ...me, role: me.roleKey, user: me };
-          try { liveData.gpa = await apiRequest('/grades/gpa'); } catch (_) { liveData.gpa = null; }
+          if (pageKey === 'student/profile') {
+            try { liveData.gpa = await apiRequest('/grades/gpa'); } catch (_) { liveData.gpa = null; }
+          } else {
+            try {
+              liveData.classes = await apiRequest('/my-classes');
+              hydrateClassesFromApi(liveData.classes);
+            } catch (_) {
+              liveData.classes = [];
+            }
+          }
         }
         if ([
           'student/courses', 'student/course', 'student/materials', 'student/announcements', 'student/quizzes',
@@ -4357,7 +4654,8 @@
     el.dataset.busy = '1';
     const states = buttons.map(button => button.disabled);
     buttons.forEach(button => { button.disabled = true; });
-    const errBox = $('#login-error') || $('#assignment-form-error') || $('#assignments-error') || $('#course-form-error') || $('#courses-error') || $('#submit-error') || $('#quiz-error') || $('#grading-error') || $('#materials-error') || $('#content-form-error') || $('#forum-error');
+    const modalErr = el.id === 'form-replace-lecturer' ? $('#replace-lecturer-error') : null;
+    const errBox = modalErr || $('#login-error') || $('#profile-error') || $('#users-error') || $('#user-form-error') || $('#assignment-form-error') || $('#assignments-error') || $('#course-form-error') || $('#courses-error') || $('#submit-error') || $('#quiz-error') || $('#grading-error') || $('#materials-error') || $('#content-form-error') || $('#forum-error');
     if (errBox) { errBox.textContent = ''; errBox.classList?.add?.('hidden'); }
     try { await action(); }
     catch (error) {
@@ -4367,7 +4665,7 @@
         return;
       }
       const loginBox = $('#login-error');
-      const box = loginBox || $('#assignment-form-error') || $('#assignments-error') || $('#course-form-error') || $('#courses-error') || $('#submit-error') || $('#quiz-error') || $('#grading-error') || $('#materials-error') || $('#content-form-error') || $('#forum-error');
+      const box = modalErr || loginBox || $('#profile-error') || $('#users-error') || $('#user-form-error') || $('#assignment-form-error') || $('#assignments-error') || $('#course-form-error') || $('#courses-error') || $('#submit-error') || $('#quiz-error') || $('#grading-error') || $('#materials-error') || $('#content-form-error') || $('#forum-error');
       if (box) {
         box.textContent = error.message;
         box.classList?.remove?.('hidden');
@@ -4399,10 +4697,29 @@
         location.href = CTX.root + (safe ? target.pathname.slice(1) + target.search : ROLES[role].home);
         return;
       }
+      if (f.id === 'form-replace-lecturer') {
+        const acc = val('account');
+        const replacementLecturerCode = val('replacementLecturerCode');
+        if (!replacementLecturerCode) {
+          throw new Error('Vui lòng chọn giảng viên thay thế.');
+        }
+        await apiRequest('/users/' + encodeURIComponent(acc), {
+          method: 'DELETE',
+          body: { replacementLecturerCode },
+        });
+        const modal = $('#modal-replace-lecturer');
+        if (modal) modal.classList?.add?.('hidden');
+        setFlash('Đã chuyển dữ liệu sang giảng viên thay thế và xóa tài khoản.');
+        await mount();
+        return;
+      }
       if (f.id === 'form-user-create') {
         const roleKey = val('role');
+        const managerAdminCode = roleKey === 'admin'
+          ? (val('managerAdminCode') || (isTopAdminUser(CTX.session) ? CTX.session.code : ''))
+          : (val('managerAdminCode') || (CTX.session?.role === 'admin' ? CTX.session.code : ''));
         await apiRequest('/users', { method: 'POST', body: { account: val('account'), email: val('email'), ho: val('ho'), ten: val('ten'), password: f.elements.password.value, status: val('status'), roleKey,
-          code: val(roleKey === 'admin' ? 'adminCode' : roleKey === 'lecturer' ? 'teacherCode' : 'mssv'), phones: phones(), managerAdminCode: val('managerAdminCode') } });
+          code: val(roleKey === 'admin' ? 'adminCode' : roleKey === 'lecturer' ? 'teacherCode' : 'mssv'), phones: phones(), managerAdminCode } });
         setFlash('Đã tạo tài khoản.'); location.href = 'users.html'; return;
       }
       if (f.id === 'form-user-edit') {
@@ -4471,9 +4788,28 @@
         const loaiBaiTap = editCode
           ? (f.dataset.editKind || (val('kind') === 'quiz' ? 'QUIZ' : 'BAI_NOP_FILE'))
           : (val('kind') === 'quiz' ? 'QUIZ' : 'BAI_NOP_FILE');
-        const attachments = $$('input[name="attachment[]"]', f).map((x) => x.value.trim()).filter(Boolean);
-        const uploadedFiles = await uploadSelectedFiles(f, f.elements.namedItem('file'));
-        uploadedFiles.forEach((name) => {
+        const attachments = [];
+        const attList = $('#att-list', f);
+        if (attList) {
+          for (const row of Array.from(attList.children || [])) {
+            const pid = row.dataset?.pendingFile;
+            if (pid && pendingFileMap.has(pid)) {
+              const saved = await uploadSingleFile(f, pendingFileMap.get(pid));
+              if (saved && !attachments.includes(saved)) attachments.push(saved);
+            } else {
+              const ctrl = $('input[name="attachment[]"], textarea[name="attachment[]"]', row);
+              const v = ctrl?.value?.trim() || '';
+              if (v && !attachments.includes(v)) attachments.push(v);
+            }
+          }
+        } else {
+          $$('input[name="attachment[]"]', f).forEach((x) => {
+            const v = x.value.trim();
+            if (v && !attachments.includes(v)) attachments.push(v);
+          });
+        }
+        const directFiles = await uploadSelectedFiles(f, f.elements.namedItem('file'));
+        directFiles.forEach((name) => {
           if (name && !attachments.includes(name)) attachments.push(name);
         });
         const body = {
@@ -4505,11 +4841,37 @@
         return;
       }
       if (f.id === 'form-file-submit') {
-        const contents = $$('input[name="subContent[]"]', f).map((x) => x.value.trim()).filter(Boolean);
-        const uploadedFiles = await uploadSelectedFiles(f, f.elements.namedItem('file'));
-        uploadedFiles.forEach((name) => {
+        const contents = [];
+        const fileList = $('#sub-file-list', f);
+        if (fileList) {
+          for (const row of Array.from(fileList.children || [])) {
+            const pid = row.dataset?.pendingFile;
+            if (pid && pendingFileMap.has(pid)) {
+              const saved = await uploadSingleFile(f, pendingFileMap.get(pid));
+              if (saved && !contents.includes(saved)) contents.push(saved);
+            } else {
+              const ctrl = $('input[name="subFile[]"]', row);
+              const v = ctrl?.value?.trim() || '';
+              if (v && !contents.includes(v)) contents.push(v);
+            }
+          }
+        }
+        const directFiles = await uploadSelectedFiles(f, f.elements.namedItem('file'));
+        directFiles.forEach((name) => {
           if (name && !contents.includes(name)) contents.push(name);
         });
+        const linkValues = $$('input[name="subLink[]"], textarea[name="subLink[]"], input[name="subContent[]"]', f)
+          .map((x) => x.value.trim())
+          .filter(Boolean);
+        for (const item of linkValues) {
+          if (isUploadedFileName(item)) {
+            throw new Error(`Không thể nộp tệp bằng cách gõ tên tệp ("${item}"). Vui lòng dùng mục "Chọn tệp từ máy" để tải tệp lên, hoặc nhập đường dẫn http(s)://.`);
+          }
+          if (!contents.includes(item)) contents.push(item);
+        }
+        if (!contents.length) {
+          throw new Error('Vui lòng chọn ít nhất một tệp hoặc nhập liên kết bài nộp (hoặc dùng nút "Loại bỏ bài nộp" để xóa toàn bộ bài nộp).');
+        }
         await apiRequest('/submissions/file', {
           method: 'POST',
           body: {
@@ -4575,11 +4937,33 @@
       if (f.id === 'form-material') {
         const editId = f.dataset.editId || '';
         const kind = editId ? f.dataset.editType : val('type');
-        const contents = $$('input[name="content[]"]', f).map((x) => x.value.trim()).filter(Boolean);
-        const uploadedFiles = await uploadSelectedFiles(f, f.elements.namedItem('file'));
-        uploadedFiles.forEach((name) => {
+        const contents = [];
+        const listEl = $('#mat-content-list', f);
+        if (listEl) {
+          for (const row of Array.from(listEl.children || [])) {
+            const pid = row.dataset?.pendingFile;
+            if (pid && pendingFileMap.has(pid)) {
+              const saved = await uploadSingleFile(f, pendingFileMap.get(pid));
+              if (saved && !contents.includes(saved)) contents.push(saved);
+            } else {
+              const ctrl = $('input[name="content[]"], textarea[name="content[]"]', row);
+              const v = ctrl?.value?.trim() || '';
+              if (v && !contents.includes(v)) contents.push(v);
+            }
+          }
+        } else {
+          $$('input[name="content[]"], textarea[name="content[]"]', f).forEach((x) => {
+            const v = x.value.trim();
+            if (v && !contents.includes(v)) contents.push(v);
+          });
+        }
+        const directFiles = await uploadSelectedFiles(f, f.elements.namedItem('file'));
+        directFiles.forEach((name) => {
           if (name && !contents.includes(name)) contents.push(name);
         });
+        if (!contents.length) {
+          throw new Error('Vui lòng nhập ít nhất một mục nội dung hoặc chọn ít nhất một tệp đính kèm.');
+        }
         const endpoint = kind === 'announcement' ? '/announcements' : '/materials';
         const label = kind === 'announcement' ? 'thông báo' : 'học liệu';
         const body = {
@@ -4679,8 +5063,56 @@
         liveSession = null; location.href = CTX.root + 'login.html'; return;
       }
       if (el.dataset.deleteUser) {
-        if (!confirm('Xóa người dùng ' + el.dataset.deleteUser + '?')) return;
-        await apiRequest('/users/' + encodeURIComponent(el.dataset.deleteUser), { method: 'DELETE' });
+        const acc = el.dataset.deleteUser;
+        const info = await apiRequest('/users/' + encodeURIComponent(acc) + '/delete-info');
+        const target = info?.user;
+        if (target?.roleKey === 'lecturer' && info?.requiresReplacement) {
+          const candidates = info.replacementCandidates || [];
+          if (!candidates.length) {
+            throw new Error('Giảng viên này đang có lớp học phần hoặc dữ liệu giảng dạy liên kết, nhưng hệ thống chưa có giảng viên hoạt động nào khác để thay thế. Vui lòng tạo hoặc mở khóa một giảng viên khác trước khi xóa.');
+          }
+          const modal = $('#modal-replace-lecturer');
+          if (modal) {
+            const cnt = info.counts || {};
+            const parts = [];
+            if (cnt.classes) parts.push(`${cnt.classes} lớp học phần`);
+            if (cnt.announcements) parts.push(`${cnt.announcements} thông báo`);
+            if (cnt.materials) parts.push(`${cnt.materials} học liệu`);
+            if (cnt.forums) parts.push(`${cnt.forums} diễn đàn`);
+            if (cnt.assignments) parts.push(`${cnt.assignments} bài tập/quiz`);
+            if (cnt.posts) parts.push(`${cnt.posts} bài viết`);
+            const sumEl = $('#replace-lecturer-summary', modal);
+            if (sumEl) {
+              sumEl.innerHTML = `Giảng viên <strong>${esc(target.name || acc)}</strong> (${code(target.code)}) hiện đang liên kết với: <strong>${esc(parts.join(', '))}</strong>. Hãy chọn giảng viên thay thế trước khi xóa tài khoản này.`;
+            }
+            const errEl = $('#replace-lecturer-error', modal);
+            if (errEl) { errEl.textContent = ''; errEl.classList?.add?.('hidden'); }
+            const accInp = $('input[name="account"]', modal);
+            if (accInp) accInp.value = acc;
+            const sel = $('#replace-lecturer-select', modal);
+            if (sel) {
+              sel.innerHTML = candidates
+                .map((cand) => `<option value="${esc(cand.code)}">${esc(cand.code)} — ${esc(cand.name)} (${esc(cand.account)})</option>`)
+                .join('');
+            }
+            modal.classList.remove('hidden');
+            return;
+          }
+        }
+        let msg = `Xóa tài khoản ${acc}${target?.name ? ` (${target.name})` : ''}?`;
+        if (target?.roleKey === 'student' && info?.counts?.total > 0) {
+          const c = info.counts;
+          const details = [];
+          if (c.classes) details.push(`rút khỏi ${c.classes} lớp học phần`);
+          if (c.submissions) details.push(`xóa ${c.submissions} bài nộp`);
+          if (c.quizAttempts) details.push(`xóa ${c.quizAttempts} lượt Quiz`);
+          if (c.posts) details.push(`xóa ${c.posts} bài viết diễn đàn`);
+          msg += `\nThao tác sẽ tự động ${details.join(', ')} và cập nhật lại sĩ số lớp.`;
+        } else if (target?.roleKey === 'admin' && info?.counts?.soleSubjects > 0) {
+          msg += `\nCác môn học do quản trị viên này quản lý duy nhất (${(info.counts.soleSubjectCodes || []).join(', ')}) sẽ tự động chuyển giao cho tài khoản của bạn.`;
+        }
+        if (!confirm(msg)) return;
+        await apiRequest('/users/' + encodeURIComponent(acc), { method: 'DELETE' });
       } else if (el.dataset.toggleUser) {
         const u = DB.users.find(x => x.account === el.dataset.toggleUser);
         await apiRequest('/users/' + encodeURIComponent(u.account) + '/status', { method: 'PATCH', body: { status: u.status === 'Active' ? 'Inactive' : 'Active' } });
@@ -4779,7 +5211,7 @@
       <p class="muted mb-3">Vui lòng quay về trang chủ của bạn hoặc đăng xuất để chuyển sang tài khoản phù hợp.</p>
       <div class="actions">
         <a class="btn btn-primary" href="${CTX.root}${ROLES[session.role].home}">Về trang chủ ${esc(ROLES[session.role].label)}</a>
-        <button class="btn btn-secondary" type="button" data-logout>Đăng xuất & đổi tài khoản</button>
+        <button class="btn btn-secondary" type="button" data-logout>Đăng xuất</button>
       </div>
     </div>`;
   }
@@ -4841,8 +5273,7 @@
           </a>
           <div id="user-action-menu" class="dropdown-menu dropdown-menu-end">
             <div class="dropdown-header">${esc(s.name)} (${esc(s.account)})</div>
-            ${role === 'student' ? `<a class="dropdown-item" href="${CTX.root}student/profile.html">Hồ sơ cá nhân</a>` : ''}
-            <a class="dropdown-item" href="${CTX.root}login.html">Chuyển tài khoản</a>
+            ${role === 'student' || role === 'lecturer' ? `<a class="dropdown-item" href="${CTX.root}${role}/profile.html">Hồ sơ cá nhân</a>` : ''}
             <div class="dropdown-divider"></div>
             <button class="dropdown-item text-danger" type="button" data-logout>Thoát (Đăng xuất)</button>
           </div></div></div></div>`
@@ -4883,6 +5314,7 @@
 
   function mountLegacy() {
     clearTimers();
+    pendingFileMap.clear();
     const b = document.body;
     const role = b.dataset.role || '';
     const key = b.dataset.page || 'index';
@@ -4891,7 +5323,7 @@
     CTX.session = getSession();
     CTX.classCode = '';
 
-    if (!role && key === 'index' && CTX.session) {
+    if (!role && (key === 'index' || key === 'login') && CTX.session) {
       location.replace(CTX.root + ROLES[CTX.session.role].home);
       return;
     }
@@ -4950,6 +5382,11 @@
     $$('select[data-switch]').forEach(applySwitch);
     syncCourseCreatePreview();
     syncUserCreatePreview();
+    syncAllAutoGrow();
+    $$('[data-reorder-list]').forEach(syncReorderButtons);
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => syncAllAutoGrow());
+    }
 
     $$('[data-countdown]').forEach((el) => {
       let s = Number(el.dataset.seconds) || 0;
@@ -5192,10 +5629,62 @@
       return;
     }
 
+    const addContentRow = e.target.closest('[data-add-content-row]');
+    if (addContentRow) {
+      const listEl = $(addContentRow.dataset.addContentRow);
+      if (listEl) {
+        const reorderable = addContentRow.dataset.rowReorder === '1';
+        const div = document.createElement('div');
+        div.className = 'phone-row content-item-row';
+        div.dataset.itemKind = 'text';
+        const moveBtns = reorderable
+          ? '<div class="bk-row-move" role="group" aria-label="Di chuyển thứ tự"><button class="btn btn-secondary btn-sm bk-move-btn" type="button" data-move-up title="Di chuyển lên">↑</button><button class="btn btn-secondary btn-sm bk-move-btn" type="button" data-move-down title="Di chuyển xuống">↓</button></div>'
+          : '';
+        div.innerHTML = `${moveBtns}<textarea class="form-control bk-autogrow" name="${esc(addContentRow.dataset.rowName)}" rows="1" maxlength="500" data-autogrow placeholder="${esc(addContentRow.dataset.rowPh || '')}"></textarea><button class="btn btn-link btn-sm text-danger" type="button" data-remove-row>Xóa</button>`;
+        listEl.appendChild(div);
+        const ta = $('textarea', div);
+        if (ta) {
+          autoResizeTextarea(ta);
+          ta.focus();
+        }
+        syncReorderButtons(listEl);
+      }
+      return;
+    }
+
+    const moveUp = e.target.closest('[data-move-up]');
+    if (moveUp) {
+      const row = moveUp.closest('.content-item-row');
+      const listEl = row?.parentElement;
+      const prev = row?.previousElementSibling;
+      if (row && listEl && prev) {
+        listEl.insertBefore(row, prev);
+        syncReorderButtons(listEl);
+      }
+      return;
+    }
+
+    const moveDown = e.target.closest('[data-move-down]');
+    if (moveDown) {
+      const row = moveDown.closest('.content-item-row');
+      const listEl = row?.parentElement;
+      const next = row?.nextElementSibling;
+      if (row && listEl && next) {
+        listEl.insertBefore(next, row);
+        syncReorderButtons(listEl);
+      }
+      return;
+    }
+
     const remRow = e.target.closest('[data-remove-phone],[data-remove-row]');
     if (remRow) {
       const row = remRow.closest('.phone-row');
+      const listEl = row?.parentElement;
+      if (row?.dataset?.pendingFile) {
+        pendingFileMap.delete(row.dataset.pendingFile);
+      }
       if (row) row.remove();
+      if (listEl) syncReorderButtons(listEl);
       return;
     }
 
@@ -5345,20 +5834,161 @@
       return;
     }
 
+    const closeModal = e.target.closest('[data-close-modal]');
+    if (closeModal) {
+      const m = closeModal.closest('.bk-modal-backdrop');
+      if (m) m.classList.add('hidden');
+      return;
+    }
+
+    const replyToBtn = e.target.closest('[data-reply-to]');
+    if (replyToBtn) {
+      e.preventDefault();
+      const formEl = $('#form-reply');
+      if (!formEl) return;
+      const targetCode = replyToBtn.dataset.replyTo;
+      const targetAuthor = replyToBtn.dataset.replyAuthor || '';
+      const targetTitle = replyToBtn.dataset.replyTitle || '';
+      const targetSnippet = replyToBtn.dataset.replySnippet || '';
+      const parentCtrl = formEl.elements.namedItem('parentCode');
+      if (parentCtrl) parentCtrl.value = targetCode;
+      const titleCtrl = formEl.elements.namedItem('title');
+      if (titleCtrl && targetTitle && (!titleCtrl.value.trim() || /^Re:\s/i.test(titleCtrl.value.trim()))) {
+        titleCtrl.value = /^Re:\s/i.test(targetTitle) ? targetTitle : `Re: ${targetTitle}`;
+      }
+      const banner = $('#reply-target-banner');
+      const bannerText = $('#reply-target-text');
+      const isRoot = targetCode === formEl.dataset.parent;
+      if (banner && bannerText) {
+        if (isRoot) {
+          banner.classList.add('hidden');
+        } else {
+          bannerText.innerHTML = `Đang phản hồi bài viết của <strong>${esc(targetAuthor)}</strong>: “${esc(targetSnippet)}”`;
+          banner.classList.remove('hidden');
+        }
+      }
+      formEl.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      const ta = formEl.elements.namedItem('content');
+      if (ta) ta.focus?.();
+      return;
+    }
+
+    const replyResetBtn = e.target.closest('[data-reply-reset]');
+    if (replyResetBtn) {
+      e.preventDefault();
+      const formEl = $('#form-reply');
+      if (!formEl) return;
+      const parentCtrl = formEl.elements.namedItem('parentCode');
+      if (parentCtrl) parentCtrl.value = formEl.dataset.parent || '';
+      const titleCtrl = formEl.elements.namedItem('title');
+      if (titleCtrl && formEl.dataset.rootTitle) titleCtrl.value = `Re: ${formEl.dataset.rootTitle}`;
+      const banner = $('#reply-target-banner');
+      if (banner) banner.classList.add('hidden');
+      return;
+    }
+
+    const jumpPost = e.target.closest('[data-jump-post]');
+    if (jumpPost) {
+      const targetEl = $('#post-' + jumpPost.dataset.jumpPost);
+      if (targetEl) {
+        e.preventDefault();
+        targetEl.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+        targetEl.classList.add('is-highlight');
+        setTimeout(() => targetEl.classList.remove('is-highlight'), 1800);
+      }
+      return;
+    }
+
     const el = e.target.closest('[data-show],[data-hide],[data-alert]');
     if (!el) return;
     if (el.dataset.alert) toast(el.dataset.alert);
-    if (el.dataset.show) $$(el.dataset.show).forEach((x) => x.classList.remove('hidden'));
+    if (el.dataset.show) {
+      $$(el.dataset.show).forEach((x) => {
+        x.classList.remove('hidden');
+        syncAllAutoGrow(x);
+      });
+    }
     if (el.dataset.hide) $$(el.dataset.hide).forEach((x) => x.classList.add('hidden'));
   });
 
   document.addEventListener('input', (e) => {
+    if (e.target.matches('#form-reply select[name="parentCode"]')) {
+      const sel = e.target;
+      const formEl = sel.form;
+      const opt = sel.selectedOptions?.[0];
+      const banner = $('#reply-target-banner');
+      const bannerText = $('#reply-target-text');
+      if (formEl && banner && bannerText) {
+        if (!sel.value || sel.value === formEl.dataset.parent) {
+          banner.classList.add('hidden');
+        } else {
+          bannerText.innerHTML = `Đang phản hồi bài viết của <strong>${esc(opt?.dataset?.author || '')}</strong>: “${esc(opt?.dataset?.snippet || '')}”`;
+          banner.classList.remove('hidden');
+        }
+      }
+      return;
+    }
     if (e.target.closest('#form-course-create')) syncCourseCreatePreview();
     if (e.target.closest('#form-user-create')) syncUserCreatePreview();
     if (e.target.matches('[data-filter-q]')) applyFilter(e.target.dataset.filterQ);
+    if (e.target.matches('textarea[data-autogrow]')) autoResizeTextarea(e.target);
   });
 
   document.addEventListener('change', (e) => {
+    if (e.target.matches('input[type="file"][data-file-stage]')) {
+      const input = e.target;
+      const listEl = $(input.dataset.fileStage);
+      if (!listEl || !input.files || !input.files.length) return;
+      const reorderable = input.dataset.stageReorder === '1';
+      const errBox = $('#submit-error') || $('#content-form-error') || $('#assignment-form-error');
+      const errs = [];
+      for (const fl of Array.from(input.files)) {
+        if (!fl.name) continue;
+        if (typeof fl.size === 'number' && fl.size === 0) {
+          errs.push(`Tệp "${fl.name}" rỗng (0 byte), không thể tải lên.`);
+          continue;
+        }
+        if (fl.size > MAX_UPLOAD_BYTES) {
+          errs.push(`Tệp "${fl.name}" vượt quá giới hạn tối đa 5 MB.`);
+          continue;
+        }
+        const pid = `pf_${++pendingFileSeq}`;
+        pendingFileMap.set(pid, fl);
+        const div = document.createElement('div');
+        div.className = 'phone-row content-item-row';
+        div.dataset.itemKind = 'file';
+        div.dataset.pendingFile = pid;
+        const moveBtns = reorderable
+          ? '<div class="bk-row-move" role="group" aria-label="Di chuyển thứ tự"><button class="btn btn-secondary btn-sm bk-move-btn" type="button" data-move-up title="Di chuyển lên">↑</button><button class="btn btn-secondary btn-sm bk-move-btn" type="button" data-move-down title="Di chuyển xuống">↓</button></div>'
+          : '';
+        div.innerHTML = `${moveBtns}<div class="bk-staged-file flex-grow-1"><span class="bk-file-chip is-pending">${esc(fl.name)}</span> <span class="muted">${esc(formatBytes(fl.size))} · Chờ tải lên</span></div><button class="btn btn-link btn-sm text-danger" type="button" data-remove-row>Xóa</button>`;
+        listEl.appendChild(div);
+      }
+      input.value = '';
+      syncReorderButtons(listEl);
+      if (errs.length) {
+        const msg = errs.join(' ');
+        if (errBox) { errBox.textContent = msg; errBox.classList?.remove?.('hidden'); }
+        toast(msg);
+      }
+      return;
+    }
+    if (e.target.matches('#form-reply select[name="parentCode"]')) {
+      const sel = e.target;
+      const formEl = sel.form;
+      const opt = sel.selectedOptions?.[0];
+      const banner = $('#reply-target-banner');
+      const bannerText = $('#reply-target-text');
+      if (formEl && banner && bannerText) {
+        if (!sel.value || sel.value === formEl.dataset.parent) {
+          banner.classList.add('hidden');
+        } else {
+          bannerText.innerHTML = `Đang phản hồi bài viết của <strong>${esc(opt?.dataset?.author || '')}</strong>: “${esc(opt?.dataset?.snippet || '')}”`;
+          banner.classList.remove('hidden');
+        }
+      }
+      return;
+    }
     if (e.target.closest('#form-course-create')) syncCourseCreatePreview();
     if (e.target.matches('select[data-switch]')) applySwitch(e.target);
     if (e.target.matches('[data-filter-target]')) applyFilter(e.target.dataset.filterTarget);

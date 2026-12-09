@@ -42,6 +42,40 @@ function collectPostDeleteOrder(rootCode, allRows) {
 }
 
 /**
+ * Sắp xếp toàn bộ bài phản hồi (nhiều cấp) theo cây cha-con (DFS pre-order),
+ * các bài cùng cấp giữ thứ tự thời gian tăng dần để không bị nhánh khác chen ngang.
+ */
+function orderRepliesAsTree(rootCode, allPosts) {
+  const childrenMap = new Map();
+  for (const p of allPosts) {
+    const parent = p.parentCode || p.parent || null;
+    if (!parent) continue;
+    if (!childrenMap.has(parent)) childrenMap.set(parent, []);
+    childrenMap.get(parent).push(p);
+  }
+  const comparePosts = (a, b) =>
+    String(a.thoiGianDang || a.time || '').localeCompare(String(b.thoiGianDang || b.time || ''))
+    || String(a.maBaiViet || a.code || '').localeCompare(String(b.maBaiViet || b.code || ''));
+  for (const kids of childrenMap.values()) {
+    kids.sort(comparePosts);
+  }
+  const ordered = [];
+  const visited = new Set([rootCode]);
+  function dfs(parentId, depth) {
+    const kids = childrenMap.get(parentId) || [];
+    for (const child of kids) {
+      const id = child.maBaiViet || child.code;
+      if (visited.has(id)) continue;
+      visited.add(id);
+      ordered.push({ ...child, depth });
+      dfs(id, depth + 1);
+    }
+  }
+  dfs(rootCode, 1);
+  return ordered;
+}
+
+/**
  * ForumDAL (TV2 - Nhân):
  * - Quản lý FORUM và BAI_VIET
  * - Khi phản hồi: ghi đủ 5 cột khóa cha *_Goc (MaMon_Goc, HocKy_Goc, TenLop_Goc, MaForum_Goc, MaBaiViet_Goc)
@@ -165,19 +199,8 @@ function createForumDAL(pool, config = {}, transaction = withTransaction) {
     const post = allPosts.find((p) => p.maBaiViet === maBaiViet);
     if (!post) return null;
 
-    // Thu thập toàn bộ phản hồi con (kể cả phản hồi nhiều cấp) thuộc chủ đề này
-    const descendantIds = new Set();
-    const queue = [post.maBaiViet];
-    while (queue.length) {
-      const curId = queue.shift();
-      for (const candidate of allPosts) {
-        if (candidate.parentCode === curId && !descendantIds.has(candidate.maBaiViet)) {
-          descendantIds.add(candidate.maBaiViet);
-          queue.push(candidate.maBaiViet);
-        }
-      }
-    }
-    const replies = allPosts.filter((p) => descendantIds.has(p.maBaiViet));
+    // Thu thập và sắp xếp toàn bộ phản hồi con (kể cả nhiều cấp) theo cây cha-con (DFS pre-order)
+    const replies = orderRepliesAsTree(post.maBaiViet, allPosts);
     return { post, replies };
   }
 
@@ -332,4 +355,4 @@ function createForumDAL(pool, config = {}, transaction = withTransaction) {
   };
 }
 
-module.exports = { createForumDAL, collectPostDeleteOrder };
+module.exports = { createForumDAL, collectPostDeleteOrder, orderRepliesAsTree };

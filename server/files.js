@@ -8,13 +8,35 @@ const MIME_MAP = {
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   '.doc': 'application/msword',
   '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  '.ppt': 'application/vnd.ms-powerpoint',
   '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.xls': 'application/vnd.ms-excel',
   '.zip': 'application/zip',
+  '.rar': 'application/vnd.rar',
+  '.7z': 'application/x-7z-compressed',
   '.sql': 'text/plain; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8',
   '.csv': 'text/csv; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.ts': 'text/plain; charset=utf-8',
+  '.py': 'text/plain; charset=utf-8',
+  '.java': 'text/plain; charset=utf-8',
+  '.cpp': 'text/plain; charset=utf-8',
+  '.c': 'text/plain; charset=utf-8',
+  '.h': 'text/plain; charset=utf-8',
+  '.hpp': 'text/plain; charset=utf-8',
+  '.drawio': 'application/xml; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml; charset=utf-8',
 };
 
 const VN_ASCII_MAP = [
@@ -282,6 +304,10 @@ function buildGeneratedFile({ filename, title, courseLabel, category, details = 
     ].join('\n');
     return { filename: safeName, contentType, buffer: Buffer.from(sqlText, 'utf8') };
   }
+  if (ext === '.svg') {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="220" viewBox="0 0 640 220"><rect width="100%" height="100%" fill="#f5f7fa" stroke="#dee3ea"/><text x="28" y="54" font-family="sans-serif" font-size="18" font-weight="700" fill="#034ea2">BK-LMS — ${escapeXml(category || 'Tài liệu')}</text><text x="28" y="92" font-family="sans-serif" font-size="14" fill="#1f2933">${escapeXml(title || safeName)}</text><text x="28" y="124" font-family="sans-serif" font-size="13" fill="#5d6b7a">Lớp: ${escapeXml(courseLabel || 'BK-LMS')} · Tệp: ${escapeXml(safeName)}</text></svg>`;
+    return { filename: safeName, contentType: 'image/svg+xml; charset=utf-8', buffer: Buffer.from(svg, 'utf8') };
+  }
   const textBody = [
     `BK-LMS — ${category || 'Tài liệu'}`,
     `Lớp: ${courseLabel || 'BK-LMS'}`,
@@ -289,7 +315,10 @@ function buildGeneratedFile({ filename, title, courseLabel, category, details = 
     title ? `Tiêu đề: ${title}` : '',
     ...details.filter(Boolean),
   ].filter(Boolean).join('\n');
-  return { filename: safeName, contentType, buffer: Buffer.from(textBody, 'utf8') };
+  const fallbackContentType = contentType.startsWith('image/') || contentType === 'application/octet-stream'
+    ? 'text/plain; charset=utf-8'
+    : contentType;
+  return { filename: safeName, contentType: fallbackContentType, buffer: Buffer.from(textBody, 'utf8') };
 }
 
 function resolveUploadedFilePath(uploadsDir, classKey, filename) {

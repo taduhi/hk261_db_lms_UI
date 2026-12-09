@@ -30,20 +30,28 @@ function buildApiRouter(express, deps) {
     });
     sendData(res, users);
   }));
+  router.get('/users/:account/delete-info', asyncRoute(async (req, res) => {
+    sendData(res, await userDAL.getDeleteInfo(req.params.account, req.user.account));
+  }));
   router.get('/users/:account', asyncRoute(async (req, res) => {
     const user = await userDAL.getByAccount(req.params.account);
     if (!user) throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy người dùng.');
     sendData(res, user);
   }));
-  router.post('/users', csrf, asyncRoute(async (req, res) => sendData(res, await userDAL.createUser(req.body || {}), 201)));
+  router.post('/users', csrf, asyncRoute(async (req, res) => sendData(res, await userDAL.createUser(req.body || {}, req.user.account), 201)));
   router.patch('/users/:account', csrf, asyncRoute(async (req, res) => sendData(res, await userDAL.updateUser(req.params.account, req.body || {}, req.user.account))));
   router.patch('/users/:account/status', csrf, asyncRoute(async (req, res) => sendData(res, await userDAL.setStatus(req.params.account, req.body?.status, req.user.account))));
-  router.delete('/users/:account', csrf, asyncRoute(async (req, res) => sendData(res, await userDAL.deleteUser(req.params.account, req.user.account))));
+  router.delete('/users/:account', csrf, asyncRoute(async (req, res) => {
+    const replacementLecturerCode = String(req.body?.replacementLecturerCode || req.query?.replacementLecturerCode || '').trim();
+    sendData(res, await userDAL.deleteUser(req.params.account, req.user.account, { replacementLecturerCode }));
+  }));
 
   router.get('/me', requireAuth, asyncRoute(async (req, res) => sendData(res, req.user)));
   router.patch('/me', requireAuth, csrf, asyncRoute(async (req, res) => {
-    if (req.user.roleKey !== 'student') throw new AppError(403, 'FORBIDDEN', 'Chỉ sinh viên được cập nhật hồ sơ tại đây.');
-    sendData(res, await userDAL.updateStudentProfile(req.user.account, req.body || {}));
+    if (!['student', 'lecturer'].includes(req.user.roleKey)) {
+      throw new AppError(403, 'FORBIDDEN', 'Chỉ sinh viên và giảng viên được cập nhật hồ sơ cá nhân tại đây.');
+    }
+    sendData(res, await userDAL.updateOwnProfile(req.user.account, req.body || {}));
   }));
 
   router.get('/subjects', asyncRoute(async (_req, res) => sendData(res, await subjectDAL.listSubjects())));
@@ -714,8 +722,8 @@ function buildApiRouter(express, deps) {
     if (!rawBase64) throw new AppError(422, 'VALIDATION_ERROR', 'Thiếu nội dung tệp tải lên.');
 
     const buffer = Buffer.from(rawBase64, 'base64');
-    if (!buffer.length || buffer.length > 2 * 1024 * 1024) {
-      throw new AppError(422, 'VALIDATION_ERROR', 'Dung lượng tệp không hợp lệ (tối đa 2 MB).');
+    if (!buffer.length || buffer.length > 5 * 1024 * 1024) {
+      throw new AppError(422, 'VALIDATION_ERROR', 'Dung lượng tệp không hợp lệ (tối đa 5 MB).');
     }
 
     const folderName = sanitizeBasename(`${classKey.maMon}_${classKey.hocKy}_${classKey.tenLop}`);

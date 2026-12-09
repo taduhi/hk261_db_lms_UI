@@ -540,6 +540,13 @@ body.limitedwidth #page.drawers .main-inner,
   background: #fff;
   overflow-wrap: anywhere;
 }
+.bk-file-group {
+  display: inline-flex;
+  align-items: center;
+  gap: .2rem;
+  margin: .1rem .35rem .1rem 0;
+  vertical-align: middle;
+}
 .bk-file-chip {
   display: inline-flex;
   align-items: center;
@@ -555,10 +562,35 @@ body.limitedwidth #page.drawers .main-inner,
   margin: .1rem .25rem .1rem 0;
   transition: background-color .15s, border-color .15s;
 }
+.bk-file-group .bk-file-chip { margin: 0; }
+.bk-file-chip.is-pending {
+  border-style: dashed;
+  background: #f0f7fc;
+}
 .bk-file-chip:hover {
   background: #eaf4fb;
   border-color: var(--bk-teal);
   color: var(--bk-cobalt-dark);
+  text-decoration: none;
+}
+.bk-file-preview {
+  display: inline-flex;
+  align-items: center;
+  padding: .22rem .48rem;
+  border-radius: 5px;
+  border: 1px solid #cfe0ee;
+  background: #f3f8fc;
+  color: var(--bk-teal-dark);
+  font-size: .78rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color .15s, border-color .15s, color .15s;
+}
+.bk-file-preview:hover {
+  background: var(--bk-teal);
+  border-color: var(--bk-teal);
+  color: #fff;
   text-decoration: none;
 }
 .bk-status-table tr:last-child th, .bk-status-table tr:last-child td { border-bottom: 0; }
@@ -692,8 +724,142 @@ td .btn-link { font-weight: 500; }
 .filter-bar .form-control { width: auto; min-width: 210px; max-width: 340px; flex: 1 1 210px; min-height: 36px; font-size: .88rem; }
 .filter-bar .form-select { width: auto; min-width: 150px; max-width: 100%; flex: 0 1 auto; min-height: 36px; font-size: .88rem; }
 .filter-bar .btn { min-height: 36px; display: inline-flex; align-items: center; }
-.phone-row { display: flex; gap: .5rem; align-items: center; margin-bottom: .5rem; }
+.phone-row { display: flex; gap: .5rem; align-items: flex-start; margin-bottom: .5rem; }
 .phone-row .form-control { flex: 1 1 auto; max-width: 100%; min-width: 0; }
+.bk-autogrow {
+  resize: vertical;
+  overflow-y: hidden;
+  min-height: 38px;
+  line-height: 1.5;
+}
+.bk-row-move {
+  display: inline-flex;
+  flex-direction: row;
+  gap: .2rem;
+  flex-shrink: 0;
+  padding-top: 2px;
+}
+.bk-move-btn {
+  padding: .18rem .42rem;
+  font-size: .78rem;
+  line-height: 1.25;
+  min-width: 28px;
+}
+.bk-move-btn:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+.bk-staged-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem;
+  padding: .35rem .6rem;
+  border: 1px solid var(--bk-line);
+  border-radius: 6px;
+  background: #fafbfd;
+  min-height: 38px;
+}
+
+/* ---------- Diễn đàn phân cấp theo cây cha-con ---------- */
+.forum-thread-tree { display: flex; flex-direction: column; gap: .75rem; }
+.forum-thread-node { display: flex; flex-direction: column; gap: .5rem; }
+.forum-thread-card {
+  padding: .75rem .9rem;
+  border: 1px solid #e6ebf1;
+  border-radius: 8px;
+  background: #fff;
+  transition: background-color .25s, border-color .25s, box-shadow .25s;
+}
+.forum-thread-card.is-highlight,
+.forum-root-post.is-highlight {
+  background: #eef7fc;
+  border-color: var(--bk-teal);
+  box-shadow: 0 0 0 3px rgba(3, 136, 180, .18);
+}
+.forum-thread-children {
+  margin-left: 1.35rem;
+  padding-left: .9rem;
+  border-left: 2.5px solid #c5dbe9;
+  display: flex;
+  flex-direction: column;
+  gap: .55rem;
+}
+.forum-thread-children.is-max-depth {
+  margin-left: .5rem;
+  padding-left: .65rem;
+}
+.bk-reply-ref {
+  display: inline-flex;
+  align-items: center;
+  padding: .15rem .5rem;
+  border-radius: 4px;
+  background: #edf5fa;
+  border: 1px solid #d4e6f2;
+  color: var(--bk-cobalt);
+  font-size: .76rem;
+  font-weight: 500;
+  text-decoration: none;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.bk-reply-ref:hover {
+  background: #dff0fa;
+  color: var(--bk-cobalt-dark);
+  text-decoration: underline;
+}
+.bk-reply-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .55rem .85rem;
+  margin-bottom: .9rem;
+  border-radius: 6px;
+  background: #edf6fb;
+  border: 1px solid #c4e1f0;
+  color: #0b4f6c;
+  font-size: .86rem;
+}
+
+/* ---------- Modal xác nhận thay thế giảng viên ---------- */
+.bk-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1080;
+  background: rgba(15, 23, 42, .45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+.bk-modal-card {
+  width: 100%;
+  max-width: 520px;
+  background: #fff;
+  border: 1px solid var(--bk-line);
+  border-radius: 10px;
+  box-shadow: 0 14px 40px rgba(15, 23, 42, .22);
+  overflow: hidden;
+}
+.bk-modal-head {
+  padding: .9rem 1.2rem;
+  border-bottom: 1px solid var(--bk-line);
+  background: var(--bk-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+}
+.bk-modal-head h2 {
+  border: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  color: var(--bk-cobalt);
+}
+.bk-modal-body { padding: 1.1rem 1.2rem 1.25rem; }
+
 .empty-state { padding: 1.25rem 0; color: var(--bk-muted); }
 
 /* ---------- Footer tối kiểu BK-LMS & nút cuộn lên đầu ---------- */

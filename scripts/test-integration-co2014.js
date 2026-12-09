@@ -18,6 +18,7 @@ const INTEGRATION_SUITES = [
   'tests/tv3-co2014.integration.test.js',
   'tests/tv5-co2014.integration.test.js',
   'tests/tv6-co2014.integration.test.js',
+  'tests/bugfixes-co2014.integration.test.js',
 ];
 
 function extractTestDbName(stdoutText) {

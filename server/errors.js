@@ -14,7 +14,7 @@ function fromMysql(error) {
   if (error?.type === 'entity.too.large') return new AppError(413, 'PAYLOAD_TOO_LARGE', 'Request body is too large.');
   if (error?.errno === 1644 || error?.sqlState === '45000') return new AppError(409, 'BUSINESS_RULE', error.sqlMessage || 'The operation violates a database rule.');
   if (error?.code === 'ER_DUP_ENTRY') return new AppError(409, 'DUPLICATE', 'A record with one of these values already exists.');
-  if (error?.errno === 1451) return new AppError(409, 'REFERENCED_RECORD', 'This record is still referenced and cannot be deleted.');
+  if (error?.errno === 1451) return new AppError(409, 'REFERENCED_RECORD', 'Bản ghi này đang được liên kết ở dữ liệu khác nên chưa thể xóa.');
   if (error?.errno === 1452) return new AppError(400, 'INVALID_REFERENCE', 'One or more referenced records do not exist.');
   if (error?.errno === 1205 || error?.errno === 1213) return new AppError(409, 'TRANSACTION_CONFLICT', 'The database transaction conflicted with another operation. Please retry.');
   if (error?.code === 'SCHEMA_NOT_CONFIGURED') return schemaNotConfigured();

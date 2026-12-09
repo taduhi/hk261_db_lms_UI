@@ -15,6 +15,7 @@ const { createSubmissionQuizDAL } = require('./dal/submission-quiz.dal');
 const { createMaterialDAL } = require('./dal/material.dal');
 const { createAnnouncementDAL } = require('./dal/announcement.dal');
 const { createForumDAL } = require('./dal/forum.dal');
+const { createContentOrderStore } = require('./content-order');
 const { withTransaction } = require('./db');
 const { buildApiRouter } = require('./routes/api.routes');
 const { AppError, errorHandler } = require('./errors');
@@ -24,23 +25,27 @@ function createApp({ pool, config, rootDir = path.resolve(__dirname, '..') } = {
   const app = express();
   app.disable('x-powered-by');
   const jsonSmall = express.json({ limit: '64kb' });
-  const jsonUpload = express.json({ limit: '3mb' });
+  const jsonUpload = express.json({ limit: '8mb' });
   app.use((req, res, next) => (req.path === '/api/files/upload' ? jsonUpload(req, res, next) : jsonSmall(req, res, next)));
   app.use(session({
     name: 'lms.sid', secret: config.sessionSecret, resave: false, saveUninitialized: false, rolling: true,
     cookie: { httpOnly: true, sameSite: 'lax', secure: config.env === 'production', maxAge: config.sessionMaxAgeMs, path: '/' },
   }));
   const dalConfig = { database: config.db.database, demoAck: config.demoSchemaAck, kind: config.schemaKind || 'demo' };
+  const uploadsDir = path.join(rootDir, 'uploads');
+  const contentOrderStore = createContentOrderStore(
+    config.env === 'test' ? null : path.join(uploadsDir, '.content-order.json')
+  );
   const authDAL = createAuthDAL(pool, dalConfig);
   const userDAL = createUserDAL(pool, dalConfig, withTransaction);
   const subjectDAL = createSubjectDAL(pool, dalConfig, withTransaction);
-  const classDAL = createClassDAL(pool, dalConfig, withTransaction);
+  const classDAL = createClassDAL(pool, dalConfig, withTransaction, contentOrderStore);
   const gradebookDAL = createGradebookDAL(pool, dalConfig);
   const assignmentDAL = createAssignmentDAL(pool, dalConfig, withTransaction);
   const dashboardDAL = createDashboardDAL(pool, dalConfig);
   const submissionQuizDAL = createSubmissionQuizDAL(pool, dalConfig, withTransaction);
-  const materialDAL = createMaterialDAL(pool, dalConfig, withTransaction);
-  const announcementDAL = createAnnouncementDAL(pool, dalConfig, withTransaction);
+  const materialDAL = createMaterialDAL(pool, dalConfig, withTransaction, contentOrderStore);
+  const announcementDAL = createAnnouncementDAL(pool, dalConfig, withTransaction, contentOrderStore);
   const forumDAL = createForumDAL(pool, dalConfig, withTransaction);
 
   // Resolve the current account from MySQL for every authenticated request, so a
@@ -68,7 +73,7 @@ function createApp({ pool, config, rootDir = path.resolve(__dirname, '..') } = {
   app.use('/api', buildApiRouter(express, {
     authDAL, userDAL, subjectDAL, classDAL, gradebookDAL, assignmentDAL, dashboardDAL, submissionQuizDAL,
     materialDAL, announcementDAL, forumDAL,
-    uploadsDir: path.join(rootDir, 'uploads'),
+    uploadsDir,
     schemaKind: config.schemaKind || 'demo',
     allowPlaintextSeedPasswords: Boolean(config.allowPlaintextSeedPasswords),
   }));

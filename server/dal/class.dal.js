@@ -44,7 +44,7 @@ function parseMinSiSo(value) {
  *   trigger LOP_HOC.SiSo, deleteClass xóa tuần tự ngược chiều FK)
  * - listDistinctTerms, listClassesByStudent, listClassesByLecturer, getClassDetail, existsClass, listClassMembers
  */
-function createClassDAL(pool, config = {}, transaction = withTransaction) {
+function createClassDAL(pool, config = {}, transaction = withTransaction, contentOrderStore = null) {
   const officialCopy = isCo2014Kind(config);
   const tables = officialCopy ? CO2014_TABLES : TABLES;
 
@@ -488,6 +488,10 @@ function createClassDAL(pool, config = {}, transaction = withTransaction) {
         [maMon, hocKy, tenLop]
       );
     }, pool);
+
+    if (contentOrderStore) {
+      contentOrderStore.removeClassOrders(classKey);
+    }
 
     return { ok: true, deleted: `${maMon}_${hocKy}_${tenLop}` };
   }

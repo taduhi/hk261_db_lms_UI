@@ -33,7 +33,7 @@ function nextSequenceCode(prefix, existingCodes) {
 /**
  * MaterialDAL (TV2 - Nhân): CRUD bảng HOC_LIEU & NOI_DUNG_HOC_LIEU (thuộc tính đa trị).
  */
-function createMaterialDAL(pool, config = {}, transaction = withTransaction) {
+function createMaterialDAL(pool, config = {}, transaction = withTransaction, contentOrderStore = null) {
   const officialCopy = isCo2014Kind(config);
   const tables = officialCopy ? CO2014_TABLES : TABLES;
 
@@ -76,15 +76,20 @@ function createMaterialDAL(pool, config = {}, transaction = withTransaction) {
       contentMap.get(r.MaHocLieu).push(r.NoiDung);
     }
 
-    return rows.map((r) => ({
-      code: r.MaHocLieu,
-      maHocLieu: r.MaHocLieu,
-      title: r.TieuDe,
-      tieuDe: r.TieuDe,
-      teacherCode: r.MaGiangVien,
-      teacherName: r.HoTenGiangVien || '',
-      contents: contentMap.get(r.MaHocLieu) || [],
-    }));
+    return rows.map((r) => {
+      const rawContents = contentMap.get(r.MaHocLieu) || [];
+      return {
+        code: r.MaHocLieu,
+        maHocLieu: r.MaHocLieu,
+        title: r.TieuDe,
+        tieuDe: r.TieuDe,
+        teacherCode: r.MaGiangVien,
+        teacherName: r.HoTenGiangVien || '',
+        contents: contentOrderStore
+          ? contentOrderStore.applyOrder('material', { maMon, hocKy, tenLop }, r.MaHocLieu, rawContents)
+          : rawContents,
+      };
+    });
   }
 
   async function getDetail({ maMon, hocKy, tenLop, maHocLieu }) {
@@ -128,6 +133,10 @@ function createMaterialDAL(pool, config = {}, transaction = withTransaction) {
       }
     }, pool);
 
+    if (contentOrderStore) {
+      contentOrderStore.saveOrder('material', { maMon, hocKy, tenLop }, maHocLieu, contents);
+    }
+
     return { ok: true, material: await getDetail({ maMon, hocKy, tenLop, maHocLieu }) };
   }
 
@@ -163,6 +172,10 @@ function createMaterialDAL(pool, config = {}, transaction = withTransaction) {
       }
     }, pool);
 
+    if (contentOrderStore) {
+      contentOrderStore.saveOrder('material', { maMon, hocKy, tenLop }, maHocLieu, contents);
+    }
+
     return { ok: true, material: await getDetail({ maMon, hocKy, tenLop, maHocLieu }) };
   }
 
@@ -184,6 +197,10 @@ function createMaterialDAL(pool, config = {}, transaction = withTransaction) {
         [maMon, hocKy, tenLop, maHocLieu]
       );
     }, pool);
+
+    if (contentOrderStore) {
+      contentOrderStore.removeOrder('material', { maMon, hocKy, tenLop }, maHocLieu);
+    }
 
     return { ok: true, deleted: maHocLieu };
   }

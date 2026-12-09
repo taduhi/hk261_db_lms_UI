@@ -33,7 +33,7 @@ function nextSequenceCode(prefix, existingCodes) {
 /**
  * AnnouncementDAL (TV2 - Nhân): CRUD bảng THONG_BAO & NOI_DUNG_THONG_BAO (thuộc tính đa trị).
  */
-function createAnnouncementDAL(pool, config = {}, transaction = withTransaction) {
+function createAnnouncementDAL(pool, config = {}, transaction = withTransaction, contentOrderStore = null) {
   const officialCopy = isCo2014Kind(config);
   const tables = officialCopy ? CO2014_TABLES : TABLES;
 
@@ -76,15 +76,20 @@ function createAnnouncementDAL(pool, config = {}, transaction = withTransaction)
       contentMap.get(r.MaThongBao).push(r.NoiDung);
     }
 
-    return rows.map((r) => ({
-      code: r.MaThongBao,
-      maThongBao: r.MaThongBao,
-      title: r.TieuDe,
-      tieuDe: r.TieuDe,
-      teacherCode: r.MaGiangVien,
-      teacherName: r.HoTenGiangVien || '',
-      contents: contentMap.get(r.MaThongBao) || [],
-    }));
+    return rows.map((r) => {
+      const rawContents = contentMap.get(r.MaThongBao) || [];
+      return {
+        code: r.MaThongBao,
+        maThongBao: r.MaThongBao,
+        title: r.TieuDe,
+        tieuDe: r.TieuDe,
+        teacherCode: r.MaGiangVien,
+        teacherName: r.HoTenGiangVien || '',
+        contents: contentOrderStore
+          ? contentOrderStore.applyOrder('announcement', { maMon, hocKy, tenLop }, r.MaThongBao, rawContents)
+          : rawContents,
+      };
+    });
   }
 
   async function getDetail({ maMon, hocKy, tenLop, maThongBao }) {
@@ -128,6 +133,10 @@ function createAnnouncementDAL(pool, config = {}, transaction = withTransaction)
       }
     }, pool);
 
+    if (contentOrderStore) {
+      contentOrderStore.saveOrder('announcement', { maMon, hocKy, tenLop }, maThongBao, contents);
+    }
+
     return { ok: true, announcement: await getDetail({ maMon, hocKy, tenLop, maThongBao }) };
   }
 
@@ -163,6 +172,10 @@ function createAnnouncementDAL(pool, config = {}, transaction = withTransaction)
       }
     }, pool);
 
+    if (contentOrderStore) {
+      contentOrderStore.saveOrder('announcement', { maMon, hocKy, tenLop }, maThongBao, contents);
+    }
+
     return { ok: true, announcement: await getDetail({ maMon, hocKy, tenLop, maThongBao }) };
   }
 
@@ -184,6 +197,10 @@ function createAnnouncementDAL(pool, config = {}, transaction = withTransaction)
         [maMon, hocKy, tenLop, maThongBao]
       );
     }, pool);
+
+    if (contentOrderStore) {
+      contentOrderStore.removeOrder('announcement', { maMon, hocKy, tenLop }, maThongBao);
+    }
 
     return { ok: true, deleted: maThongBao };
   }
